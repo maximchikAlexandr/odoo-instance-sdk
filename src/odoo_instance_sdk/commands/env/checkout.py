@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from odcli_openspec.models import OpenSpecCheckoutResult
     from rich.table import Table
 
+    from odoo_instance_sdk.execution import Command, JsonValue
     from odoo_instance_sdk.internal.proc import RunContext
 else:
     import rich_click as click
@@ -37,6 +38,9 @@ from odoo_instance_sdk.commands.env.openspec_checkout import (
     attach_openspec_checkout,
     finish_openspec_checkout,
     guard_openspec_checkout,
+)
+from odoo_instance_sdk.commands.env.show import (
+    resolve_env_show_catalogue as _resolve_env_show_catalogue,
 )
 from odoo_instance_sdk.commands.monitor_context import resolve_monitor_project_id
 from odoo_instance_sdk.commands.output import (
@@ -92,9 +96,6 @@ from odoo_instance_sdk.resources.environment import (
 from odoo_instance_sdk.resources.environment.checkout_artifacts import _row_to_env
 from odoo_instance_sdk.resources.monitor.collection_parts import EnvironmentMonitor
 from odoo_instance_sdk.resources.monitor.planning import SnapshotSelection
-
-if TYPE_CHECKING:
-    from odoo_instance_sdk.execution import Command, JsonValue
 
 
 def local_branch_names(repo_root: Path) -> tuple[str, ...]:
@@ -248,7 +249,14 @@ def env_group() -> None:
 @env_group.command(
     "create",
     aliases=["checkout"],
-    help="Create an isolated environment from a Ticket branch.",
+    help=(
+        "Create an isolated environment from a Ticket branch.\n\n"
+        "Examples:\n"
+        "  odcli env create PROJ-123 --dry-run\n"
+        "  odcli env create PROJ-123 --create-venv --dry-run\n\n"
+        "--create-venv is optional and creates an environment-owned virtualenv; it is "
+        "separate from the optional primary-project `init --venv` setup."
+    ),
 )
 @click.argument("ticket", metavar="TICKET", type=_TICKET)
 @click.option("--base", "base_ref", default=None, help="Base ref (default HEAD).")
@@ -519,7 +527,17 @@ def env_list(
     _print_env_list_human(inventory)
 
 
-@env_group.command("show", help="Show one environment, its project, and PostgreSQL runtime facts.")
+@env_group.command(
+    "show",
+    help=(
+        "Show one environment, its project, and PostgreSQL runtime facts.\n\n"
+        "Examples:\n"
+        "  odcli env show\n"
+        "  odcli env show PROJ-123\n\n"
+        "Select by the positional environment name or UUID; when omitted, the current "
+        "working directory selects its environment."
+    ),
+)
 @click.argument("environment", required=False, metavar="ENVIRONMENT")
 @output_options
 @field_schema(_EnvShowResult)
@@ -541,14 +559,9 @@ def env_show(
             usage=True,
         )
     try:
-        monitor = EnvironmentMonitor()
-        snapshot = monitor.snapshot()
-        paths: dict[str, str] = (
-            _catalog_worktree_paths(monitor, include_removed=True) if environment is None else {}
-        )
-        selected = select_snapshot_environment(
-            snapshot, environment, cwd=Path.cwd(), worktree_paths=paths
-        )
+        selected_id, selected_project_id = _resolve_env_show_catalogue(environment, cwd=Path.cwd())
+        snapshot = EnvironmentMonitor().snapshot(project_id=selected_project_id)
+        selected = select_snapshot_environment(snapshot, selected_id)
         payload = _EnvShowResult(
             generated_at=snapshot.generated_at,
             environment=selected.environment,

@@ -272,25 +272,25 @@ siblings.
 The only production output allowlist is line-specific and each entry is
 documented by `OUTPUT_WRITE_REASONS`:
 
-- `src/odoo_instance_sdk/commands/cli_parts/callbacks.py:400-401` — documented
+- `src/odoo_instance_sdk/commands/cli_parts/callbacks.py:401-402` — documented
   `logs --follow` JSONL stream; remove when that stream gets an explicit bounded
   transport.
-- `src/odoo_instance_sdk/commands/cli_parts/registration.py:480` — documented
+- `src/odoo_instance_sdk/commands/cli_parts/registration.py:481` — documented
   `--version` metadata flag transport; remove only if `--version` gains a
   replacement centralized emitter.
 - `src/odoo_instance_sdk/commands/backup.py:355` — shared Rich validation
   boundary; remove only if validation gains a replacement centralized emitter.
-- `src/odoo_instance_sdk/commands/output.py:116` — in-memory Rich serialization
+- `src/odoo_instance_sdk/commands/output.py:115` — in-memory Rich serialization
   boundary; it writes only to an in-memory buffer and never to terminal output.
-- `src/odoo_instance_sdk/commands/output.py:288` — shared Rich output
+- `src/odoo_instance_sdk/commands/output.py:289` — shared Rich output
   boundary; remove only if the output library gains a replacement emitter.
-- `src/odoo_instance_sdk/commands/output.py:505` — shared JSON emitter;
+- `src/odoo_instance_sdk/commands/output.py:506` — shared JSON emitter;
   remove only with a replacement centralized serializer.
-- `src/odoo_instance_sdk/commands/output.py:507` — shared TOON emitter;
+- `src/odoo_instance_sdk/commands/output.py:508` — shared TOON emitter;
   remove only with a replacement centralized serializer.
-- `src/odoo_instance_sdk/commands/output.py:514` — shared diagnostic emitter;
+- `src/odoo_instance_sdk/commands/output.py:515` — shared diagnostic emitter;
   remove only when diagnostics have another centralized stderr adapter.
-- `src/odoo_instance_sdk/commands/output.py:516` — shared diagnostic emitter;
+- `src/odoo_instance_sdk/commands/output.py:517` — shared diagnostic emitter;
   remove only when diagnostics have another centralized stderr adapter.
 - `src/odoo_instance_sdk/internal/self_update.py:822-824` — maintenance child
   JSON stdout transport.
