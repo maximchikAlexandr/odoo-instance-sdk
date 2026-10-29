@@ -134,16 +134,6 @@ OUTPUT_WRITE_REASONS: Final[dict[OutputWrite, str]] = {
     (
         "src/odoo_instance_sdk/internal/git_credential_helper.py",
         "main",
-        "print(f'username={login}')",
-    ): "Git credential protocol child transport.",
-    (
-        "src/odoo_instance_sdk/internal/git_credential_helper.py",
-        "main",
-        "print(f'password={token}')",
-    ): "Git credential protocol child transport.",
-    (
-        "src/odoo_instance_sdk/internal/git_credential_helper.py",
-        "main",
         "print(f'username={credential.login}')",
     ): "Git credential protocol child transport.",
     (
