@@ -23,6 +23,7 @@ _CLASS_MODULES: Final[dict[str, str]] = {
     "GitResource": "odoo_instance_sdk.resources.git",
     "ModuleResource": "odoo_instance_sdk.resources.module",
     "OdooInstance": "odoo_instance_sdk.resources.instance",
+    "OdooInspector": "odoo_instance_sdk.resources.inspector",
     "PostgresCluster": "odoo_instance_sdk.resources.postgres",
     "ProjectResource": "odoo_instance_sdk.resources.project",
 }
