@@ -308,6 +308,7 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
             current_replacement = target.stat()
             assert (current_replacement.st_dev, current_replacement.st_ino) == replacement_identity
             assert (current_replacement.st_dev, current_replacement.st_ino) != original_identity
+            assert current_replacement.st_ino != held_inode.st_ino
             swapped = True
         return original_open(path, flags, mode, dir_fd=dir_fd)
 
