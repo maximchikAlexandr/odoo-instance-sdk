@@ -60,42 +60,41 @@ def test_odoo19_probe_tags_are_class_level_selectors() -> None:
             assert isinstance(decorator, ast.Call)
             values = [arg.value for arg in decorator.args if isinstance(arg, ast.Constant)]
             custom_tags = [
-                value
-                for value in values
-                if isinstance(value, str) and value.startswith("odcli_e2e_")
+                value for value in values if isinstance(value, str) and value != "-standard"
             ]
-            assert values[0] == "-standard"
-            assert len(custom_tags) == 1
+            assert len(custom_tags) == 1 and values == ["-standard", custom_tags[0]]
+            tagged_names.append(custom_tags[0])
             tagged_classes[custom_tags[0]] = node
 
-    assert set(tagged_classes) == {
-        "odcli_e2e_pass",
-        "odcli_e2e_fail",
-        "odcli_e2e_error",
-    }
-    assert {
-        tag: [
-            member.name
-            for member in cls.body
-            if isinstance(member, ast.FunctionDef) and member.name.startswith("test_")
-        ]
+    actual = {
+        tag: (
+            cls.name,
+            tuple(
+                member.name
+                for member in cls.body
+                if isinstance(member, ast.FunctionDef) and member.name.startswith("test_")
+            ),
+        )
         for tag, cls in tagged_classes.items()
-    } == {
-        "odcli_e2e_pass": ["test_result_pass"],
-        "odcli_e2e_fail": ["test_result_fail"],
-        "odcli_e2e_error": ["test_result_error"],
     }
-    assert [
-        node.name
-        for node in module.body
-        if isinstance(node, ast.ClassDef)
+    expected = {
+        "odcli_e2e_pass": ("TestOdcliE2eProbePass", ("test_result_pass",)),
+        "odcli_e2e_fail": ("TestOdcliE2eProbeFail", ("test_result_fail",)),
+        "odcli_e2e_error": ("TestOdcliE2eProbeError", ("test_result_error",)),
+    }
+    assert len(tagged_names) == len(expected)
+    assert set(tagged_names) == set(expected)
+    assert actual == expected
+    assert any(
+        isinstance(node, ast.ClassDef)
         and node.name == "TestOdcliE2eProbe"
         and any(
             isinstance(member, ast.FunctionDef)
             and member.name == "test_deterministic_record_and_filestore_attachment"
             for member in node.body
         )
-    ] == ["TestOdcliE2eProbe"]
+        for node in module.body
+    )
 
 
 def test_generated_matrix_matches_canonical_inventory(tmp_path: Path) -> None:
