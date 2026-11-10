@@ -44,6 +44,93 @@ V15_CATALOG_FIXTURE = Path(__file__).parents[2] / "fixtures" / "catalog_v15.sql"
 PRE_SOURCE_NEUTRAL_CATALOG_FIXTURE = (
     Path(__file__).parents[2] / "fixtures" / "catalog_pre_source_neutral.sql"
 )
+MAIN_0016_CATALOG_FIXTURE = """
+-- DDL captured from alembic upgrade head at main 339bbd15e7e576c83e570cb1ad5c24440ed92ecc.
+-- Only tables touched by 0017 are included; alembic_version records the real 0016 head.
+CREATE TABLE alembic_version (
+    version_num VARCHAR(32) NOT NULL PRIMARY KEY
+);
+INSERT INTO alembic_version VALUES ('0016');
+CREATE TABLE environments (
+    id TEXT NOT NULL, name TEXT NOT NULL, repository_root TEXT NOT NULL,
+    git_common_dir TEXT NOT NULL, branch TEXT NOT NULL, base_ref TEXT NOT NULL,
+    worktree_path TEXT NOT NULL, generated_config_path TEXT NOT NULL,
+    python_environment_path TEXT NOT NULL, python_environment_owned INTEGER NOT NULL,
+    dependency_lock_path TEXT NOT NULL, db_mode TEXT NOT NULL, source_db_name TEXT,
+    target_db_name TEXT, backup_id TEXT, runtime_json TEXT NOT NULL, state TEXT NOT NULL,
+    created_at TEXT NOT NULL, last_used_at TEXT, removed_at TEXT, last_error TEXT,
+    recovery_json TEXT, project_id TEXT, checkout_repository_root TEXT,
+    checkout_git_common_dir TEXT, checkout_commit_sha TEXT,
+    code_ownership TEXT DEFAULT 'unknown' NOT NULL
+        CHECK (code_ownership IN ('sdk_owned', 'caller_owned', 'unknown')),
+    artifact_root TEXT, adoption_input_fingerprint TEXT,
+    applied_settings_json TEXT DEFAULT '{"components":{"addons":{"status":"unknown"},"dependencies":{"status":"unknown"},"git":{"status":"unknown"},"odoo":{"status":"unknown"},"python":{"status":"unknown"}},"version":1}' NOT NULL,
+    db_copy_strategy TEXT, target_filestore_path TEXT, PRIMARY KEY (id),
+    FOREIGN KEY(backup_id) REFERENCES backups (id),
+    FOREIGN KEY(project_id) REFERENCES projects (project_id)
+);
+CREATE TABLE restores (
+    sequence INTEGER NOT NULL, db_host TEXT NOT NULL, db_port INTEGER NOT NULL,
+    database_name TEXT NOT NULL, backup_id TEXT,
+    source_kind TEXT NOT NULL CHECK (source_kind IN ('catalogue', 'local_archive')),
+    source_sha256 TEXT, restored_at TEXT NOT NULL, cluster_id TEXT, data_directory TEXT,
+    state TEXT DEFAULT 'complete' NOT NULL CHECK (state IN ('complete', 'incomplete')),
+    database_oid INTEGER, PRIMARY KEY (sequence),
+    CHECK (
+        (source_kind = 'catalogue' AND backup_id IS NOT NULL AND source_sha256 IS NULL)
+        OR (source_kind = 'local_archive' AND backup_id IS NULL AND source_sha256 IS NOT NULL
+            AND length(source_sha256) = 64 AND source_sha256 NOT GLOB '*[^0-9a-f]*')
+    ),
+    FOREIGN KEY(backup_id) REFERENCES backups (id)
+);
+"""
+FEATURE_0016_CATALOG_FIXTURE = """
+-- DDL captured from alembic upgrade head at feature da77d09c386e796e9946a6ba753e67b9f2e7d6ac.
+-- Only tables touched by 0017 are included; alembic_version records the real 0016 head.
+CREATE TABLE alembic_version (
+    version_num VARCHAR(32) NOT NULL PRIMARY KEY
+);
+INSERT INTO alembic_version VALUES ('0016');
+CREATE TABLE environments (
+    id TEXT NOT NULL, name TEXT NOT NULL, repository_root TEXT NOT NULL,
+    git_common_dir TEXT NOT NULL, branch TEXT NOT NULL, base_ref TEXT NOT NULL,
+    worktree_path TEXT NOT NULL, generated_config_path TEXT NOT NULL,
+    python_environment_path TEXT NOT NULL, python_environment_owned INTEGER NOT NULL,
+    dependency_lock_path TEXT NOT NULL, db_mode TEXT NOT NULL, source_db_name TEXT,
+    target_db_name TEXT, backup_id TEXT, runtime_json TEXT NOT NULL, state TEXT NOT NULL,
+    created_at TEXT NOT NULL, last_used_at TEXT, removed_at TEXT, last_error TEXT,
+    recovery_json TEXT, project_id TEXT, checkout_repository_root TEXT,
+    checkout_git_common_dir TEXT, checkout_commit_sha TEXT,
+    code_ownership TEXT DEFAULT 'unknown' NOT NULL
+        CHECK (code_ownership IN ('sdk_owned', 'caller_owned', 'unknown')),
+    artifact_root TEXT, adoption_input_fingerprint TEXT,
+    applied_settings_json TEXT DEFAULT '{"components":{"addons":{"status":"unknown"},"dependencies":{"status":"unknown"},"git":{"status":"unknown"},"odoo":{"status":"unknown"},"python":{"status":"unknown"}},"version":1}' NOT NULL,
+    PRIMARY KEY (id), FOREIGN KEY(backup_id) REFERENCES backups (id),
+    FOREIGN KEY(project_id) REFERENCES projects (project_id)
+);
+CREATE TABLE restores (
+    sequence INTEGER NOT NULL, db_host TEXT NOT NULL, db_port INTEGER NOT NULL,
+    database_name TEXT NOT NULL, backup_id TEXT,
+    source_kind TEXT NOT NULL CHECK (source_kind IN ('catalogue', 'local_archive')),
+    source_sha256 TEXT, restored_at TEXT NOT NULL, cluster_id TEXT, data_directory TEXT,
+    state TEXT DEFAULT 'complete' NOT NULL CHECK (state IN ('complete', 'incomplete')),
+    database_oid INTEGER,
+    post_restore_checkpoint TEXT
+        CHECK (post_restore_checkpoint IN ('reset_pending', 'reset_complete', 'reset_not_requested')),
+    PRIMARY KEY (sequence),
+    CHECK (
+        (source_kind = 'catalogue' AND backup_id IS NOT NULL AND source_sha256 IS NULL)
+        OR (source_kind = 'local_archive' AND backup_id IS NULL AND source_sha256 IS NOT NULL
+            AND length(source_sha256) = 64 AND source_sha256 NOT GLOB '*[^0-9a-f]*')
+    ),
+    FOREIGN KEY(backup_id) REFERENCES backups (id)
+);
+"""
+
+
+def _load_historical_catalog_fixture(db: Path, fixture: str) -> None:
+    with sqlite3.connect(str(db)) as conn:
+        conn.executescript(fixture)
 
 
 def _assert_current_revision(conn: sqlite3.Connection) -> None:
@@ -64,6 +151,23 @@ def test_runtime_launch_identity_migration_is_idempotent_and_reversible(
         row[1] for row in conn.execute("PRAGMA table_info(runtime)")
     }
     conn.close()
+
+
+def test_fresh_catalog_reaches_single_current_head_with_both_0016_changes(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "catalog-current-head.sqlite3"
+    config = _alembic_config(db)
+
+    assert ScriptDirectory.from_config(config).get_heads() == ["0017"]
+    command.upgrade(config, "head")
+
+    with sqlite3.connect(str(db)) as conn:
+        assert catalog_revision(conn) == "0017"
+        environment_columns = {row[1] for row in conn.execute("PRAGMA table_info(environments)")}
+        restore_columns = {row[1] for row in conn.execute("PRAGMA table_info(restores)")}
+    assert {"db_copy_strategy", "target_filestore_path"} <= environment_columns
+    assert "post_restore_checkpoint" in restore_columns
 
 
 def test_template_clone_migration_0015_to_0016_preserves_rows_and_blocks_downgrade(
@@ -152,7 +256,45 @@ def test_template_clone_migration_0015_to_0016_preserves_rows_and_blocks_downgra
     command.upgrade(config, "head")
     conn = sqlite3.connect(str(db))
     verify_schema_equivalence(conn)
+    assert catalog_revision(conn) == CATALOG_REVISION == "0017"
+    assert "post_restore_checkpoint" in {
+        row[1] for row in conn.execute("PRAGMA table_info(restores)")
+    }
     conn.close()
+
+
+def test_main_0016_catalog_upgrades_to_post_restore_0017(tmp_path: Path) -> None:
+    db = tmp_path / "catalog-main-0016.sqlite3"
+    config = _alembic_config(db)
+    _load_historical_catalog_fixture(db, MAIN_0016_CATALOG_FIXTURE)
+    with sqlite3.connect(str(db)) as conn:
+        conn.execute(
+            "INSERT INTO restores "
+            "(db_host,db_port,database_name,backup_id,source_kind,source_sha256,restored_at) "
+            "VALUES ('localhost',5432,'main-legacy',NULL,'local_archive',?,'before')",
+            ("d" * 64,),
+        )
+        environment_columns = {row[1] for row in conn.execute("PRAGMA table_info(environments)")}
+        restore_columns = {row[1] for row in conn.execute("PRAGMA table_info(restores)")}
+
+        assert catalog_revision(conn) == "0016"
+        assert {"db_copy_strategy", "target_filestore_path"} <= environment_columns
+        assert "post_restore_checkpoint" not in restore_columns
+        assert conn.execute("SELECT database_name,source_kind FROM restores").fetchone() == (
+            "main-legacy",
+            "local_archive",
+        )
+
+    command.upgrade(config, "head")
+
+    with sqlite3.connect(str(db)) as conn:
+        assert catalog_revision(conn) == CATALOG_REVISION == "0017"
+        assert "post_restore_checkpoint" in {
+            row[1] for row in conn.execute("PRAGMA table_info(restores)")
+        }
+        assert conn.execute(
+            "SELECT state,post_restore_checkpoint FROM restores WHERE database_name='main-legacy'"
+        ).fetchone() == ("complete", None)
 
 
 def test_catalog_settings_migration_0014_to_0015_is_reversible_and_preserves_rows(
@@ -191,6 +333,93 @@ def test_catalog_settings_migration_0014_to_0015_is_reversible_and_preserves_row
     }
     assert catalog_revision(conn) == "0014"
     conn.close()
+
+
+def test_post_restore_checkpoint_migration_preserves_existing_bindings_as_null(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "post-restore-checkpoint.sqlite3"
+    config = _alembic_config(db)
+    command.upgrade(config, "0015")
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        "INSERT INTO restores "
+        "(db_host,db_port,database_name,backup_id,source_kind,source_sha256,restored_at,"
+        "cluster_id,data_directory,state,database_oid) "
+        "VALUES ('localhost',5432,'legacy',NULL,'local_archive',?, 'before',NULL,NULL,"
+        "'incomplete',NULL)",
+        ("d" * 64,),
+    )
+    conn.commit()
+    conn.close()
+
+    command.upgrade(config, "head")
+    conn = sqlite3.connect(str(db))
+    assert catalog_revision(conn) == CATALOG_REVISION == "0017"
+    assert conn.execute(
+        "SELECT state,post_restore_checkpoint FROM restores WHERE database_name='legacy'"
+    ).fetchone() == ("incomplete", None)
+    assert {"db_copy_strategy", "target_filestore_path"} <= {
+        row[1] for row in conn.execute("PRAGMA table_info(environments)")
+    }
+    conn.close()
+
+    command.downgrade(config, "0016")
+    conn = sqlite3.connect(str(db))
+    assert "post_restore_checkpoint" in {
+        row[1] for row in conn.execute("PRAGMA table_info(restores)")
+    }
+    assert conn.execute(
+        "SELECT state,post_restore_checkpoint FROM restores WHERE database_name='legacy'"
+    ).fetchone() == ("incomplete", None)
+    assert {"db_copy_strategy", "target_filestore_path"} <= {
+        row[1] for row in conn.execute("PRAGMA table_info(environments)")
+    }
+    conn.close()
+
+
+def test_published_feature_0016_catalog_upgrades_without_losing_checkpoint_or_clone_state(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "catalog-published-feature-0016.sqlite3"
+    config = _alembic_config(db)
+    _load_historical_catalog_fixture(db, FEATURE_0016_CATALOG_FIXTURE)
+    with sqlite3.connect(str(db)) as conn:
+        conn.execute(
+            "INSERT INTO environments "
+            "(id, name, repository_root, git_common_dir, branch, base_ref, worktree_path, "
+            "generated_config_path, python_environment_path, python_environment_owned, "
+            "dependency_lock_path, db_mode, runtime_json, state, created_at) "
+            "VALUES ('copy-env', 'copy', '/repo', '/repo/.git', 'copy', 'main', '/wt', "
+            "'/wt/odoo.conf', '/venv', 0, '/lock', 'copy', '{}', 'ready', '2026-11-16')"
+        )
+        conn.execute(
+            "INSERT INTO restores "
+            "(db_host,db_port,database_name,backup_id,source_kind,source_sha256,restored_at,"
+            "cluster_id,data_directory,state,database_oid,post_restore_checkpoint) "
+            "VALUES ('localhost',5432,'legacy-feature',NULL,'local_archive',?,'before',NULL,NULL,"
+            "'incomplete',NULL,'reset_complete')",
+            ("d" * 64,),
+        )
+        environment_columns = {row[1] for row in conn.execute("PRAGMA table_info(environments)")}
+        restore_columns = {row[1] for row in conn.execute("PRAGMA table_info(restores)")}
+        assert catalog_revision(conn) == "0016"
+        assert not {"db_copy_strategy", "target_filestore_path"} & environment_columns
+        assert "post_restore_checkpoint" in restore_columns
+        assert conn.execute(
+            "SELECT state,post_restore_checkpoint FROM restores WHERE database_name='legacy-feature'"
+        ).fetchone() == ("incomplete", "reset_complete")
+
+    command.upgrade(config, "head")
+
+    with sqlite3.connect(str(db)) as conn:
+        assert catalog_revision(conn) == CATALOG_REVISION == "0017"
+        assert conn.execute(
+            "SELECT db_copy_strategy, target_filestore_path FROM environments WHERE id='copy-env'"
+        ).fetchone() == ("backup", None)
+        assert conn.execute(
+            "SELECT post_restore_checkpoint FROM restores WHERE database_name='legacy-feature'"
+        ).fetchone() == ("reset_complete",)
 
 
 def test_restore_state_migration_backfills_and_downgrades_to_legacy_shape(

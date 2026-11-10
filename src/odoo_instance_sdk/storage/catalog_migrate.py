@@ -421,7 +421,9 @@ _HISTORICAL_COMMON_OMISSIONS: dict[str, frozenset[str]] = {
     "backups": frozenset({"source_name", "pinned"}),
     "environment_copy_journal": frozenset({"backup_ownership"}),
     "runtime": frozenset({"launch_identity_json"}),
-    "restores": frozenset({"source_kind", "source_sha256", "database_oid"}),
+    "restores": frozenset(
+        {"source_kind", "source_sha256", "database_oid", "post_restore_checkpoint"}
+    ),
     "database_events": frozenset({"source_kind", "source_sha256"}),
 }
 
@@ -707,11 +709,10 @@ def _historical_checks(
     elif table == "environment_copy_journal":
         checks = tuple(check for check in checks if "backup_ownership IS NULL" not in check)
     elif table == "restores":
-        checks = tuple(
-            check
-            for check in checks
-            if "source_kind" not in check and not (version == "v16" and "state IN" in check)
-        )
+        excluded = ["source_kind", "post_restore_checkpoint"]
+        if version == "v16":
+            excluded.append("state IN")
+        checks = tuple(check for check in checks if not any(item in check for item in excluded))
     elif table == "database_events":
         checks = (
             *(
@@ -748,7 +749,6 @@ def _reference_ddl_fingerprint() -> _DdlFingerprint:
 
 
 def verify_schema_equivalence(conn: sqlite3.Connection) -> None:
-    """Verify that an existing catalogue matches the canonical metadata."""
     if _ddl_fingerprint(conn) != _reference_ddl_fingerprint():
         if (
             catalog_revision(conn) == CATALOG_REVISION
@@ -760,12 +760,10 @@ def verify_schema_equivalence(conn: sqlite3.Connection) -> None:
 
 
 def _repair_known_v16_catalog(conn: sqlite3.Connection) -> bool:
-    """Restore the index lost by the historical v16 table rebuild."""
-    user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-    if user_version != 16:
+    """Repair only a verified historical v16 catalogue."""
+    if int(conn.execute("PRAGMA user_version").fetchone()[0]) != 16:
         return False
-    expected_ddl = _historical_ddl_fingerprint("v16")
-    if _ddl_fingerprint(conn) != expected_ddl:
+    if _ddl_fingerprint(conn) != _historical_ddl_fingerprint("v16"):
         return False
     try:
         with conn:
@@ -774,6 +772,10 @@ def _repair_known_v16_catalog(conn: sqlite3.Connection) -> bool:
                 "CHECK (state IN ('complete', 'incomplete'))"
             )
             conn.execute("ALTER TABLE restores ADD COLUMN database_oid INTEGER")
+            conn.execute(
+                "ALTER TABLE restores ADD COLUMN post_restore_checkpoint TEXT "
+                "CHECK (post_restore_checkpoint IN ('reset_pending', 'reset_complete', 'reset_not_requested'))"
+            )
             conn.execute(
                 "CREATE UNIQUE INDEX environments_one_active_branch "
                 "ON environments(git_common_dir, branch) WHERE state <> 'removed'"
