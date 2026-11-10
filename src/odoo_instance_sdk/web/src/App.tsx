@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Badge, Button, Card, Group, Select, SimpleGrid, Stack, Text, Title } from "@mantine/core";
+import { Badge, Button, Card, Group, Modal, Select, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
 import {
   getMonitorSnapshot,
   openPgAdmin,
@@ -7,6 +7,8 @@ import {
   stopRuntime,
   PgAdminEligibilityState,
   type PgAdminEligibility,
+  queryOdooBrowserLoginUsers,
+  issueOdooBrowserLoginTicket,
   type RuntimeActionRequest,
   type BackupFreshnessSnapshot,
   type PublicationSnapshot,
@@ -236,6 +238,13 @@ function RuntimeCard({
   const [pgadminPending, setPgadminPending] = useState(false);
   const [pgadminError, setPgadminError] = useState<string | null>(null);
   const [completedState, setCompletedState] = useState<"started" | "stopped" | null>(null);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginQuery, setLoginQuery] = useState("");
+  const [loginUsers, setLoginUsers] = useState<{ id: number; login: string; name: string }[]>([]);
+  const [selectedLoginUser, setSelectedLoginUser] = useState<string | null>(null);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const loginPending = useRef(false);
   const runtimeLive = runtime?.state === "ready" || runtime?.state === "not_ready";
   useEffect(() => {
     if (completedState && runtimeLive === (completedState === "started")) setCompletedState(null);
@@ -292,6 +301,69 @@ function RuntimeCard({
       setPgadminError("pgAdmin could not be opened.");
     } finally {
       setPgadminPending(false);
+    }
+  };
+  const queryLoginUsers = async (query: string) => {
+    setLoginLoading(true);
+    setLoginError(null);
+    try {
+      const response = await queryOdooBrowserLoginUsers({
+        client,
+        body: { ...target, query: query.slice(0, 80) },
+        throwOnError: true,
+      });
+      setLoginUsers(response.data.users);
+    } catch {
+      setLoginUsers([]);
+      setLoginError("Unable to load eligible users.");
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+  const openAsSelectedUser = async () => {
+    if (loginPending.current || !selectedLoginUser || !externalUrl) return;
+    loginPending.current = true;
+    setLoginLoading(true);
+    setLoginError(null);
+    const popup = window.open("about:blank", "_blank");
+    if (!popup) {
+      setLoginError("Allow popups to open Odoo as the selected user.");
+      loginPending.current = false;
+      setLoginLoading(false);
+      return;
+    }
+    const targetName = `odcli-login-${crypto.randomUUID()}`;
+    popup.name = targetName;
+    popup.opener = null;
+    let handoff = "";
+    let form: HTMLFormElement | null = null;
+    try {
+      const response = await issueOdooBrowserLoginTicket({
+        client,
+        body: { ...target, user_id: Number(selectedLoginUser) },
+        throwOnError: true,
+      });
+      handoff = response.data.handoff;
+      form = document.createElement("form");
+      form.method = "POST";
+      form.action = response.data.action_url;
+      form.target = targetName;
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = "handoff";
+      input.value = handoff;
+      form.append(input);
+      document.body.append(form);
+      form.submit();
+    } catch {
+      popup.close();
+      setLoginError("Unable to start the selected-user session.");
+    } finally {
+      handoff = "";
+      form?.querySelectorAll("input").forEach((input) => { input.value = ""; });
+      form?.remove();
+      loginPending.current = false;
+      setLoginLoading(false);
     }
   };
 
@@ -360,6 +432,18 @@ function RuntimeCard({
             Open Odoo <span className="instance-open-arrow" aria-hidden="true">↗</span>
           </Button>
           <Button
+            data-testid="open-as-odoo"
+            variant="subtle"
+            size="sm"
+            disabled={!externalUrl || !live}
+            onClick={() => {
+              setLoginOpen(true);
+              setLoginQuery("");
+              setSelectedLoginUser(null);
+              void queryLoginUsers("");
+            }}
+          >Open as...</Button>
+          <Button
             data-testid="runtime-control"
             variant="outline"
             color={live ? "red" : "odoo"}
@@ -386,6 +470,34 @@ function RuntimeCard({
         </Group>
         {actionError ? <Text size="xs" c="red" role="alert">{actionError}</Text> : null}
         {pgadminError ? <Text data-testid="pgadmin-error" size="xs" c="red" role="alert">{pgadminError}</Text> : null}
+        <Modal opened={loginOpen} onClose={() => setLoginOpen(false)} title="Open Odoo as...">
+          <Stack>
+            <TextInput
+              label="Search eligible users"
+              value={loginQuery}
+              maxLength={80}
+              onChange={(event) => {
+                const value = event.currentTarget.value.slice(0, 80);
+                setLoginQuery(value);
+                void queryLoginUsers(value);
+              }}
+            />
+            <Select
+              label="User"
+              placeholder={loginLoading ? "Loading users…" : "Select a user"}
+              data={loginUsers.map((user) => ({ value: String(user.id), label: `${user.login} — ${user.name}` }))}
+              value={selectedLoginUser}
+              onChange={setSelectedLoginUser}
+              searchable
+              nothingFoundMessage="No eligible users"
+            />
+            <Text size="sm">Tabs on this instance host share the same Odoo login cookie.</Text>
+            {loginError ? <Text c="red" role="alert">{loginError}</Text> : null}
+            <Button disabled={!selectedLoginUser || loginLoading} loading={loginLoading} onClick={() => void openAsSelectedUser()}>
+              Open selected user
+            </Button>
+          </Stack>
+        </Modal>
       </div>
     </Card>
   );
