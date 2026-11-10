@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from contextlib import redirect_stdout
+import threading
 from inspect import unwrap
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +31,7 @@ from odoo_instance_sdk.resources.postgres import PostgresCluster
 from tests.conftest import isolated_cli_catalogue
 from tests.integration.real_odoo import focused_handlers
 from tests.integration.real_odoo.focused_handlers import _stable_plan, _State
+from tests.integration.real_odoo.test_critical_path import _reap_owned_child
 
 
 def test_real_odoo_catalogue_follows_runtime_home_in_sdk_and_child(
@@ -306,3 +308,19 @@ def _inspect_profile_harness(
     monkeypatch.setattr(focused_handlers, "_invoke", invoke)
     monkeypatch.setattr(focused_handlers, "_tcp_ready", tcp_ready)
     return state, invoked, http_probes
+
+
+def test_owned_detached_child_is_reaped_by_its_parent(tmp_path: Path) -> None:
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(0.05)"],
+        cwd=tmp_path,
+        start_new_session=True,
+    )
+    result: list[int | None] = []
+    reaper = threading.Thread(target=_reap_owned_child, args=(child.pid, result))
+
+    reaper.start()
+    reaper.join(timeout=2.0)
+
+    assert not reaper.is_alive()
+    assert len(result) == 1 and result[0] not in (None, -1)
