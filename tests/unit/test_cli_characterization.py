@@ -848,11 +848,13 @@ PUBLIC_METHOD_EXPECTATIONS = (
     (
         OdooInstance,
         (
+            "create_browser_session_command",
             "create_log_mark_command",
             "delete_log_mark_command",
             "iter_log_events",
             "iter_logs",
             "iter_run_logs",
+            "list_browser_login_users_command",
             "list_log_marks",
             "log_cursor",
             "resolve_log_mark",

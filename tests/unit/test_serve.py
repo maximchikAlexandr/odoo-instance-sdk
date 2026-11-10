@@ -204,8 +204,10 @@ def test_monitor_child_external_mode_registers_panel_and_disables_uvicorn_proxy_
     )
 
     assert captured["route"] == ("http://127.0.0.1:8123", settings)
-    assert captured["app"]["external_proxy"].allowed_hosts == ("panel.example.test",)
-    assert captured["app"]["external_proxy"].trusted_proxy_addresses == ("10.0.0.2",)
+    configured_proxy = captured["app"]["external_proxy"]
+    assert configured_proxy.allowed_hosts == ("panel.example.test",)
+    assert configured_proxy.trusted_proxy_addresses == ("10.0.0.2",)
+    assert configured_proxy.instance_hosts == ()
     assert opened == []
     assert captured["proxy_headers"] is False
     assert captured["forwarded_allow_ips"] == ""
@@ -245,6 +247,68 @@ def test_untrusted_host_is_rejected() -> None:
     with _client(headless=True) as client:
         response = client.get("/healthz", headers={"host": "attacker.example"})
     assert response.status_code == 400
+
+
+@pytest.mark.dashboard
+def test_external_proxy_allows_owned_and_configured_instance_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from odoo_instance_sdk.http import app as http_app
+    from odoo_instance_sdk.http.app import ExternalProxyConfig
+    from odoo_instance_sdk.internal import publication_routes
+
+    monkeypatch.setattr(
+        publication_routes,
+        "read_owned_routes",
+        lambda: (
+            types.SimpleNamespace(
+                owner_kind="instance",
+                external_url="https://instance.example.test",
+            ),
+            types.SimpleNamespace(
+                owner_kind="panel",
+                external_url="https://ignored.example.test",
+            ),
+        ),
+    )
+    app = http_app.create_app(
+        headless=True,
+        external_proxy=ExternalProxyConfig(
+            allowed_hosts=("panel.example.test",),
+            trusted_proxy_addresses=("10.0.0.2",),
+            instance_hosts=("configured.example.test",),
+        ),
+    )
+    from fastapi.testclient import TestClient
+
+    with TestClient(app, client=("10.0.0.2", 1234)) as client:
+        accepted = client.get(
+            "/healthz",
+            headers={
+                "host": "instance.example.test",
+                "x-forwarded-host": "instance.example.test",
+                "x-forwarded-proto": "https",
+            },
+        )
+        configured = client.get(
+            "/healthz",
+            headers={
+                "host": "configured.example.test",
+                "x-forwarded-host": "configured.example.test",
+                "x-forwarded-proto": "https",
+            },
+        )
+        rejected = client.get(
+            "/healthz",
+            headers={
+                "host": "unknown.example.test",
+                "x-forwarded-host": "unknown.example.test",
+                "x-forwarded-proto": "https",
+            },
+        )
+    assert accepted.status_code == 200
+    assert configured.status_code == 200
+    assert rejected.status_code == 400
 
 
 @pytest.mark.parametrize("host", ["[::1]", "[::1]:8069", "::1"])
