@@ -47,9 +47,50 @@ from odoo_instance_sdk.internal.proc.redaction import project_process_step
 from odoo_instance_sdk.internal.project_env import ProjectEnvironmentError, load_environment_file
 from odoo_instance_sdk.internal.secret_store import SecretStore
 from odoo_instance_sdk.internal.transport.gitlab import GitLabHttpClient
-from odoo_instance_sdk.models import GitLabCredentialContext, GitMergeRequestResult
-from odoo_instance_sdk.models import GitLabCredentialIdentity
-from odoo_instance_sdk.resources.git_runtime import command_result as _command_result
+from odoo_instance_sdk.models import (
+    GitLabCredentialContext,
+    GitLabCredentialIdentity,
+    GitMergeRequestResult,
+)
+from odoo_instance_sdk.resources.git_runtime import command_result
+
+
+class _ReplaceEnvironmentBeforeOpen:
+    def __init__(
+        self,
+        target: Path,
+        displaced: Path,
+        replacement: Path,
+        original_open: Callable[..., int],
+    ) -> None:
+        self._original_open = original_open
+        self._actions: dict[tuple[str, int | None], Callable[[], None]] = {
+            (str(target), None): lambda: self._replace(target, displaced, replacement)
+        }
+
+    @staticmethod
+    def _replace(target: Path, displaced: Path, replacement: Path) -> None:
+        target.rename(displaced)
+        replacement.write_text("ODCLI_GITLAB_TOKEN_ALICE=attacker-token\n", encoding="utf-8")
+        replacement.chmod(0o600)
+        replacement.replace(target)
+
+    def __call__(
+        self,
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        action = self._actions.pop((os.fsdecode(path), dir_fd), lambda: None)
+        action()
+        return self._original_open(path, flags, mode, dir_fd=dir_fd)
+
+    @property
+    def replacement_consumed(self) -> bool:
+        return not self._actions
+
 
 MEMBER_A = "11111111-1111-4111-8111-111111111111"
 MEMBER_B = "22222222-2222-4222-8222-222222222222"
