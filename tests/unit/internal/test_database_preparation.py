@@ -3348,7 +3348,7 @@ def test_checkout_coalesces_fresh_result_under_preparation_lock(
             base_url="https://example.test", database="remote", git_branch="develop"
         ),
     )
-    backup = _backup(tmp_path, downloaded_at=FIXED_NOW)
+    backup = _backup(tmp_path, downloaded_at=datetime.now(UTC))
     backup = Backup(
         id=backup.id,
         source_base_url=backup.source_base_url,
