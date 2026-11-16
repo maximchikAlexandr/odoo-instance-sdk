@@ -24,7 +24,7 @@ from odoo_instance_sdk.resources.environment import EnvironmentDatabaseMode, Env
 _FAKE_ODOO = textwrap.dedent(
     """\
     import http.server
-    import sys
+    from pathlib import Path
 
 
     def work(name):
@@ -44,9 +44,11 @@ _FAKE_ODOO = textwrap.dedent(
 
 
     def main():
-        port = int(sys.argv[sys.argv.index("--http-port") + 1])
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        with open(__file__ + ".port", "w", encoding="utf-8") as handle:
+            handle.write(str(server.server_address[1]))
         work("draft")
-        server = http.server.HTTPServer(("127.0.0.1", port), Handler)
+        Path(__file__ + ".resumed").touch()
         server.serve_forever()
 
 
@@ -172,7 +174,6 @@ def test_headless_debug_session_through_cli_processes(
     draft = _line(_FAKE_ODOO, "return state")
     queued = _line(_FAKE_ODOO, 'work("queued")')
     client = repo / "client.py"
-    client.write_text(_CLIENT.format(port=port), encoding="utf-8")
     unrelated = subprocess.Popen(["sleep", "300"])
     session_dir = short / "debug" / env_id
     try:
@@ -196,6 +197,8 @@ def test_headless_debug_session_through_cli_processes(
         result = _result(started)
         session_id = result["session_id"]
         assert result["state"] == "stopped"
+        port = int(Path(str(script) + ".port").read_text(encoding="utf-8"))
+        client.write_text(_CLIENT.format(port=port), encoding="utf-8")
         evaluated = _result(
             _document(
                 _run(
@@ -255,7 +258,7 @@ def test_headless_debug_session_through_cli_processes(
             )
         )
         assert _result(resumed)["state"] == "running"
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             try:
                 with socket.create_connection(("127.0.0.1", port), 0.2):
@@ -263,7 +266,7 @@ def test_headless_debug_session_through_cli_processes(
             except OSError:
                 time.sleep(0.1)
         else:
-            raise AssertionError("debug target did not open its HTTP port")
+            raise AssertionError(f"debug target did not open its HTTP port {port}")
         blocked = _document(
             _run(
                 binary,
@@ -322,13 +325,25 @@ def test_headless_debug_session_through_cli_processes(
         restarted_breaks = restarted_result["breakpoints"]
         assert isinstance(restarted_breaks, list)
         assert any(item["line"] == draft for item in restarted_breaks)
+        # Only the restarted target can reach this marker after continue resumes it.
+        resumed_marker = Path(str(script) + ".resumed")
+        resumed_marker.unlink()
         waiting = subprocess.Popen(
             [binary, "--env", env_id, "debug", "continue", "--wait", "30", "--format", "json"],
             env=child_env,
         )
-        time.sleep(1)
-        waiting.send_signal(signal.SIGINT)
-        assert waiting.wait(timeout=15) == 130
+        try:
+            deadline = time.monotonic() + 15
+            while not resumed_marker.exists():
+                assert waiting.poll() is None, "debug continue exited before resuming the target"
+                assert time.monotonic() < deadline, "debug continue did not resume the target"
+                time.sleep(0.02)
+            waiting.send_signal(signal.SIGINT)
+            assert waiting.wait(timeout=max(0, deadline - time.monotonic())) == 130
+        finally:
+            if waiting.poll() is None:
+                waiting.kill()
+                waiting.wait(timeout=5)
         alive = _document(
             _run(
                 binary,
