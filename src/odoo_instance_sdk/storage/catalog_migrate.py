@@ -414,6 +414,8 @@ _HISTORICAL_COMMON_OMISSIONS: dict[str, frozenset[str]] = {
             "artifact_root",
             "adoption_input_fingerprint",
             "recovery_json",
+            "db_copy_strategy",
+            "target_filestore_path",
         }
     ),
     "backups": frozenset({"source_name", "pinned"}),
