@@ -837,6 +837,7 @@ sentence; use the entry's `--help` for exact options.
 - `odcli env create` — Plan or create an isolated Ticket worktree and environment (`env checkout` is the retained spelling).
 - `odcli env ls` — List registered environments, active-only unless `--all` is requested.
 - `odcli env path` — Print one active environment's absolute worktree path.
+- `odcli env recover` — Finish a restored caller-owned COPY in place without DROP or Odoo startup.
 - `odcli env rm` — Remove a registered environment and its owned artifacts safely.
 - `odcli env sync` — Rebuild or synchronize an environment's Python dependencies.
 - `odcli stop` — Stop the selected project- or environment-owned proven runtime.

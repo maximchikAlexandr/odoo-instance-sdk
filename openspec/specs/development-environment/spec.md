@@ -1589,3 +1589,17 @@ After restore existence and neutralization postconditions, but before the catalo
 
 - **WHEN** COPY requires an auxiliary Database Manager while the primary Odoo is listening on its configured port
 - **THEN** checkout uses the existing distinct helper port and does not stop, reconfigure, or replace the primary process
+
+### Requirement: Recover an interrupted caller-owned COPY in place
+
+`EnvironmentResource.recover_command()` and `odcli env recover` SHALL finish an already restored caller-owned COPY whose state is `failed`, `cleanup_failed`, or `ready`. The operation SHALL revalidate the adopted project, clean exact commit, private configuration, restore journal, database OID, and cluster ownership before mutation. It SHALL neutralize the captured database through the selected `odoo13` or `odoo13_extended` profile and SHALL publish `ready`, restored journal stage, and applied settings only after SQL read-back and filestore checks succeed. It SHALL NOT restore another archive, DROP the target, change Git, start Odoo, or publish `ready` after a failed check. A repeated run SHALL use a fresh command snapshot. Checkout filestore verification SHALL remain strict. Recovery MAY accept only the explicitly captured `aa/<40 lowercase hex>` missing-file manifest; every unlisted, unsafe, or unreadable attachment path SHALL still fail without deleting attachment rows or files.
+
+#### Scenario: Proven interrupted COPY becomes ready
+
+- **WHEN** a stopped caller-owned COPY still has its restored target and passes recovery revalidation
+- **THEN** the same environment becomes `ready` without a new restore, DROP, Git change, or Odoo startup
+
+#### Scenario: Drift does not publish ready
+
+- **WHEN** identity, neutralization, filestore, configuration, or checkout evidence drifts
+- **THEN** recovery fails and leaves the previous lifecycle state and restore journal unchanged

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from odoo_instance_sdk.storage.catalog.backup import _BackupMixin
 from odoo_instance_sdk.storage.catalog.environment import _EnvironmentMixin
+from odoo_instance_sdk.storage.catalog.environment_recovery import _EnvironmentRecoveryMixin
 from odoo_instance_sdk.storage.catalog.helpers import *  # noqa: F403
 from odoo_instance_sdk.storage.catalog.postgres_cluster import _PostgresClusterMixin
 from odoo_instance_sdk.storage.catalog.read import _BackupReadMixin
@@ -22,6 +23,7 @@ class BackupCatalog(
     _BackupMixin,
     _RestoreMixin,
     _EnvironmentMixin,
+    _EnvironmentRecoveryMixin,
     _PostgresClusterMixin,
     _SettingsMixin,
 ):

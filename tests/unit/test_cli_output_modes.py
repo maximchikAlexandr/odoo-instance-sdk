@@ -363,6 +363,18 @@ _PUBLIC_LEAF_DATA: tuple[PublicLeafCase, ...] = (
         e2e_rationale="public `--hash-lock`/digest sync, `--require-hashes`, and idempotency",
     ),
     PublicLeafCase(
+        ("env", "recover"),
+        ("env", "recover", "env-1", "--expected-commit", "a" * 40),
+        classification="mutating-or-spawning",
+        requires_dry_run=True,
+        sdk_primitive="EnvironmentResource.recover_command",
+        e2e_disposition="not-applicable",
+        e2e_rationale=(
+            "requires a retained failed caller-owned Odoo 13 COPY, unlike the disposable Odoo 19 suite; "
+            "covered by recorded-executor recovery tests and the UNI-114 source-backed recovery evidence"
+        ),
+    ),
+    PublicLeafCase(
         ("remote", "ls"),
         ("remote", "ls"),
         classification="bounded-read-only",
@@ -1457,6 +1469,19 @@ def _patch_leaf_external(  # noqa: C901
         raise RuntimeError("isolated external operation failed")
 
     path = case.path
+    if path == ("env", "recover"):
+        client = MagicMock()
+        client.environments.recover_command.return_value = _matrix_command(
+            {"state": "ready", "neutralized": True},
+            error=RuntimeError("isolated external operation failed") if failing else None,
+        )
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.env.recovery.OdooClient", lambda **_kwargs: client
+        )
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.env.recovery.resolve_project_path", lambda _ctx: tmp_path
+        )
+        return
     if path == ("init",):
         return
     if path == ("prepare-venv",):
