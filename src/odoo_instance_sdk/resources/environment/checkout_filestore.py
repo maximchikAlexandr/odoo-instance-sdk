@@ -13,6 +13,10 @@ if TYPE_CHECKING:
     from odoo_instance_sdk.resources.environment.checkout_planning import _CheckoutPlan
 
 
+class MissingFilestoreEntryError(InstanceConfigurationError):
+    """An absent historical file, distinct from an unsafe filesystem entry."""
+
+
 def copy_attachment_probe(plan: _CheckoutPlan) -> PreparedStep:
     target_database = plan.target_database
     if target_database is None:
@@ -81,6 +85,10 @@ def _verify_regular_filestore_entry(
                 )
         finally:
             os.close(file_fd)
+    except FileNotFoundError as exc:
+        raise MissingFilestoreEntryError(
+            f"restored attachment path is missing: {store_fname!r}"
+        ) from exc
     except OSError as exc:
         raise InstanceConfigurationError(
             f"restored attachment path is missing, symlinked, or not a directory: {store_fname!r}"
@@ -89,7 +97,13 @@ def _verify_regular_filestore_entry(
         os.close(current_fd)
 
 
-def verify_copy_filestore(result: ProcessResult, data_dir: Path | None, target_db: str) -> None:
+def verify_copy_filestore(  # noqa: C901 -- preserve strict filesystem checks and bounded explicit exceptions
+    result: ProcessResult,
+    data_dir: Path | None,
+    target_db: str,
+    *,
+    allowed_missing: frozenset[str] = frozenset(),
+) -> tuple[str, ...]:
     if data_dir is None:
         raise InstanceConfigurationError("COPY target filestore binding is unavailable")
     if result.returncode != 0:
@@ -110,13 +124,14 @@ def verify_copy_filestore(result: ProcessResult, data_dir: Path | None, target_d
     if raw.strip() == "__ODCLI_LIMIT_EXCEEDED__":
         raise InstanceConfigurationError("target attachment query exceeded its safety limit")
     if not raw.strip():
-        return
+        return ()
     if (
         not hasattr(os, "O_DIRECTORY")
         or not hasattr(os, "O_NOFOLLOW")
         or os.open not in os.supports_dir_fd
     ):
         raise InstanceConfigurationError("secure target filestore verification is unavailable")
+    missing: set[str] = set()
     try:
         data_fd = _open_absolute_directory(data_dir)
         try:
@@ -146,6 +161,12 @@ def verify_copy_filestore(result: ProcessResult, data_dir: Path | None, target_d
                 or any(part in {"", ".", ".."} for part in path_parts)
             ):
                 raise InstanceConfigurationError("target attachment path is unsafe")
-            _verify_regular_filestore_entry(root_fd, relative, store_fname)
+            try:
+                _verify_regular_filestore_entry(root_fd, relative, store_fname)
+            except MissingFilestoreEntryError:
+                if store_fname not in allowed_missing:
+                    raise
+                missing.add(store_fname)
     finally:
         os.close(root_fd)
+    return tuple(sorted(missing))

@@ -3162,7 +3162,9 @@ class TestCheckoutCopy:
         sentinel = target / "asset"
         sentinel.write_bytes(b"external")
 
-        def swap_data_dir_and_verify(result: Any, captured: Path | None, target_db: str) -> None:
+        def swap_data_dir_and_verify(
+            result: Any, captured: Path | None, target_db: str
+        ) -> tuple[str, ...]:
             assert captured == data_dir
             data_dir.parent.mkdir(parents=True, exist_ok=True)
             data_dir.symlink_to(outside, target_is_directory=True)

@@ -1,6 +1,6 @@
 # Public CLI traceability matrix
 
-This is a reviewed projection of `tests/unit/test_cli_output_modes.py::PUBLIC_LEAF_CASES` at canonical-inventory base `af9e1b3e8d127145b9488f11ec79519f9442db46`; the original full-change audit base remains `0ff164636617c03a51277055af45cef009277368`. It is not a source registry. Implementation adds the disposition and evidence fields to each existing `PublicLeafCase`; the generator SHALL emit this exact provenance, rewrite the complete 69-row table, and fail the check on any byte drift. `smoke` means covered in PR smoke and full; `critical` means the full critical path; `focused` means a full-tier case around the critical path; `not-applicable` requires the recorded reason.
+This is a reviewed projection of `tests/unit/test_cli_output_modes.py::PUBLIC_LEAF_CASES` at canonical-inventory base `af9e1b3e8d127145b9488f11ec79519f9442db46`; the original full-change audit base remains `0ff164636617c03a51277055af45cef009277368`. It is not a source registry. Implementation adds the disposition and evidence fields to each existing `PublicLeafCase`; the generator SHALL emit this exact provenance, rewrite the complete 70-row table, and fail the check on any byte drift. `smoke` means covered in PR smoke and full; `critical` means the full critical path; `focused` means a full-tier case around the critical path; `not-applicable` requires the recorded reason.
 
 | Public leaf | Existing class | Dry-run | E2E disposition | Evidence / rationale |
 | --- | --- | ---: | --- | --- |
@@ -19,6 +19,7 @@ This is a reviewed projection of `tests/unit/test_cli_output_modes.py::PUBLIC_LE
 | `env show` | bounded-read-only | no | not-applicable | upstream environment inspection is covered by focused command tests |
 | `env rm` | mutating-or-spawning | yes | critical | E2E-CP-15: exact owned cleanup and repeat |
 | `env sync` | mutating-or-spawning | yes | critical | E2E-CP-04: public `--hash-lock`/digest sync, `--require-hashes`, and idempotency |
+| `env recover` | mutating-or-spawning | yes | not-applicable | requires a retained failed caller-owned Odoo 13 COPY, unlike the disposable Odoo 19 suite; covered by recorded-executor recovery tests and the UNI-114 source-backed recovery evidence |
 | `remote ls` | bounded-read-only | no | not-applicable | offline project manifest projection |
 | `remote add` | mutating-or-spawning | yes | not-applicable | manifest-only configuration mutation |
 | `remote update` | mutating-or-spawning | yes | not-applicable | manifest-only configuration mutation |
