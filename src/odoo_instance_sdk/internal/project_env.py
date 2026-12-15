@@ -135,7 +135,7 @@ def _read_environment_descriptor(
         if directory_fd is None
         else None
     )
-    before = path.lstat() if directory_fd is None or not getattr(os, "O_NOFOLLOW", 0) else None
+    before = path.lstat()
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     descriptor = (
         os.open(path, flags)
@@ -190,6 +190,16 @@ def _validate_environment_file(path: Path, metadata: os.stat_result) -> None:
         raise ProjectEnvironmentError(
             f"{path}: dotenv file requires current-owner-only permissions"
         )
+
+
+def _environment_file_identity(metadata: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (
+        metadata.st_dev,
+        metadata.st_ino,
+        metadata.st_size,
+        metadata.st_mtime_ns,
+        metadata.st_ctime_ns,
+    )
 
 
 def _validate_environment_directory(path: Path, require_owner_only: bool) -> os.stat_result:
