@@ -67,6 +67,7 @@ This is a reviewed projection of `tests/unit/test_cli_output_modes.py::PUBLIC_LE
 | `git commit` | mutating-or-spawning | yes | not-applicable | upstream Git workflow is outside the disposable Odoo fixture |
 | `git clone` | mutating-or-spawning | yes | not-applicable | authenticated GitLab clone is covered by generic Git contract tests and private E2E |
 | `git check` | bounded-read-only | no | not-applicable | upstream Git policy inspection is covered by unit contracts |
+| `git rename-branch` | mutating-or-spawning | yes | not-applicable | isolated numbered Git rename is verified by the independent GRB walkthrough, outside the Odoo lifecycle matrix |
 | `git absorb` | mutating-or-spawning | yes | not-applicable | upstream Git mutation is outside the disposable Odoo fixture |
 | `git sync` | mutating-or-spawning | yes | not-applicable | upstream remote Git publication is intentionally outside E2E |
 | `git mr create` | mutating-or-spawning | yes | not-applicable | GitLab merge-request publication is covered by focused transport tests and private E2E |
