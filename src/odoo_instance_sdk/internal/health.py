@@ -52,6 +52,22 @@ def _request_readiness(
     return http.get(url)
 
 
+def probe_health(http: HttpClient, base_url: str) -> bool:
+    """One health observation, including the Odoo 13 missing-route fallback."""
+    response = http.get(f"{base_url.rstrip('/')}/web/health?db_server_status=true")
+    legacy = response.status_code == HTTPStatus.NOT_FOUND
+    if legacy:
+        response = http.post(f"{base_url.rstrip('/')}/web/webclient/version_info", json={})
+    if response.status_code != HTTPStatus.OK:
+        return False
+    payload = response.json()
+    return (
+        isinstance(payload, dict)
+        and _readiness_status(payload, version_info=legacy, database_manager=False, legacy=legacy)
+        == "pass"
+    )
+
+
 def poll_health(
     base_url: str,
     *,

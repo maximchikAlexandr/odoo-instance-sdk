@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sqlite3
 import time
 from collections.abc import AsyncIterator, Mapping
@@ -761,22 +760,16 @@ class _SnapshotMixin:
         )
 
     def _probe_readiness(self, http_url: str) -> RuntimeState:
+        from odoo_instance_sdk.internal.health import probe_health
         from odoo_instance_sdk.internal.transport import TransportError
         from odoo_instance_sdk.internal.transport.factory import open_odoo_http_client
 
         try:
             with open_odoo_http_client(http_url, timeout=2.0) as http:
-                resp = http.get(f"{http_url}/web/health?db_server_status=true")
-        except TransportError:
+                healthy = probe_health(http, http_url)
+        except (TransportError, TypeError, ValueError):
             return RuntimeState.NOT_READY
-        if resp.status_code == 200:
-            try:
-                data = resp.json()
-            except (json.JSONDecodeError, ValueError):
-                return RuntimeState.NOT_READY
-            if isinstance(data, dict) and data.get("status") == "pass":
-                return RuntimeState.READY
-        return RuntimeState.NOT_READY
+        return RuntimeState.READY if healthy else RuntimeState.NOT_READY
 
     def _collect_git(
         self,
