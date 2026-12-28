@@ -207,7 +207,9 @@ def test_cli_alternate_update_rejects_before_maintenance(
 ) -> None:
     from click.testing import CliRunner
 
+    from odoo_instance_sdk.commands import update as update_module
     from odoo_instance_sdk.commands.update import update_command_cli
+    from odoo_instance_sdk.internal import self_update, self_update_commands
 
     monkeypatch.setenv("ODCLI_LAUNCHER_KIND", kind)
     monkeypatch.setenv("ODCLI_LAUNCHER_ID", identifier)
@@ -220,30 +222,37 @@ def test_cli_alternate_update_rejects_before_maintenance(
 
         return record
 
-    for target in (
-        "odoo_instance_sdk.commands.update.prepare_maintenance_environment",
-        "odoo_instance_sdk.commands.update.update_command",
-        "odoo_instance_sdk.commands.update.preflight_update_command",
-        "odoo_instance_sdk.internal.self_update.read_uv_tool_direct_url",
-        "odoo_instance_sdk.internal.self_update_commands.read_uv_tool_direct_url",
-        "odoo_instance_sdk.internal.self_update._update_lock_path",
-        "odoo_instance_sdk.internal.self_update._update_journal_path",
-        "odoo_instance_sdk.internal.self_update._update_snapshot_dir",
-        "odoo_instance_sdk.internal.self_update_commands.exclusive_lock",
-        "odoo_instance_sdk.internal.self_update_commands.SubprocessExecutor",
-    ):
-        monkeypatch.setattr(target, unexpected(target))
+    patch_specs = (
+        (update_module, "prepare_maintenance_environment"),
+        (update_module, "update_command"),
+        (update_module, "preflight_update_command"),
+        (self_update, "read_uv_tool_direct_url"),
+        (self_update_commands, "read_uv_tool_direct_url"),
+        (self_update, "_update_lock_path"),
+        (self_update, "_update_journal_path"),
+        (self_update, "_update_snapshot_dir"),
+        (self_update_commands, "exclusive_lock"),
+        (self_update_commands, "SubprocessExecutor"),
+    )
+    originals = tuple((module, name, getattr(module, name)) for module, name in patch_specs)
 
-    for mode, args in (
-        ("normal", ["--yes", "--format", "json"]),
-        ("check", ["--check", "--format", "json"]),
-        ("dry-run", ["--dry-run", "--format", "json"]),
-    ):
-        result = CliRunner().invoke(update_command_cli, args, prog_name="odcli")
+    with monkeypatch.context() as patch:
+        for module, name in patch_specs:
+            target = f"{module.__name__}.{name}"
+            patch.setattr(module, name, unexpected(target))
 
-        assert result.exit_code == 1, f"{mode}: {result.output}"
-        assert remediation in result.output
-    assert touched == []
+        for mode, args in (
+            ("normal", ["--yes", "--format", "json"]),
+            ("check", ["--check", "--format", "json"]),
+            ("dry-run", ["--dry-run", "--format", "json"]),
+        ):
+            result = CliRunner().invoke(update_command_cli, args, prog_name="odcli")
+
+            assert result.exit_code == 1, f"{mode}: {result.output}"
+            assert remediation in result.output
+        assert touched == []
+
+    assert all(getattr(module, name) is original for module, name, original in originals)
 
 
 @pytest.mark.parametrize(
@@ -259,7 +268,7 @@ def test_alternate_sdk_and_maintenance_entrypoints_reject_before_effects(
     identifier: str,
     remediation: str,
 ) -> None:
-    from odoo_instance_sdk.internal import self_update
+    from odoo_instance_sdk.internal import self_update, self_update_commands
 
     monkeypatch.setenv("ODCLI_LAUNCHER_KIND", kind)
     monkeypatch.setenv("ODCLI_LAUNCHER_ID", identifier)
@@ -272,34 +281,41 @@ def test_alternate_sdk_and_maintenance_entrypoints_reject_before_effects(
 
         return record
 
-    for target in (
-        "odoo_instance_sdk.internal.self_update.read_uv_tool_direct_url",
-        "odoo_instance_sdk.internal.self_update_commands.read_uv_tool_direct_url",
-        "odoo_instance_sdk.internal.self_update._update_lock_path",
-        "odoo_instance_sdk.internal.self_update._update_journal_path",
-        "odoo_instance_sdk.internal.self_update._update_snapshot_dir",
-        "odoo_instance_sdk.internal.self_update_commands.exclusive_lock",
-        "odoo_instance_sdk.internal.self_update_commands.SubprocessExecutor",
-    ):
-        monkeypatch.setattr(target, unexpected(target))
-
-    entrypoints = (
-        ("update", self_update.update),
-        ("update_command", lambda: update_command(ref=_SHA_B)),
-        ("update_check", lambda: update_command(ref=_SHA_B, check=True)),
-        ("update_dry_run", lambda: update_command(ref=_SHA_B, dry_run=True)),
-        (
-            "preflight",
-            lambda: self_update.preflight_update_command(ref=_SHA_B),
-        ),
-        ("maintenance_setup", self_update.prepare_maintenance_environment),
-        ("maintenance", self_update.run_maintenance),
-        ("maintenance_recovery", self_update._maintenance_run),
+    patch_specs = (
+        (self_update, "read_uv_tool_direct_url"),
+        (self_update_commands, "read_uv_tool_direct_url"),
+        (self_update, "_update_lock_path"),
+        (self_update, "_update_journal_path"),
+        (self_update, "_update_snapshot_dir"),
+        (self_update_commands, "exclusive_lock"),
+        (self_update_commands, "SubprocessExecutor"),
     )
-    for _name, entrypoint in entrypoints:
-        with pytest.raises(UpdateError, match=remediation):
-            entrypoint()
-    assert touched == []
+    originals = tuple((module, name, getattr(module, name)) for module, name in patch_specs)
+
+    with monkeypatch.context() as patch:
+        for module, name in patch_specs:
+            target = f"{module.__name__}.{name}"
+            patch.setattr(module, name, unexpected(target))
+
+        entrypoints = (
+            ("update", self_update.update),
+            ("update_command", lambda: update_command(ref=_SHA_B)),
+            ("update_check", lambda: update_command(ref=_SHA_B, check=True)),
+            ("update_dry_run", lambda: update_command(ref=_SHA_B, dry_run=True)),
+            (
+                "preflight",
+                lambda: self_update.preflight_update_command(ref=_SHA_B),
+            ),
+            ("maintenance_setup", self_update.prepare_maintenance_environment),
+            ("maintenance", self_update.run_maintenance),
+            ("maintenance_recovery", self_update._maintenance_run),
+        )
+        for _name, entrypoint in entrypoints:
+            with pytest.raises(UpdateError, match=remediation):
+                entrypoint()
+        assert touched == []
+
+    assert all(getattr(module, name) is original for module, name, original in originals)
 
 
 def _assert_expected_command_result(
@@ -693,14 +709,36 @@ def test_update_plan_freezes_companion_install_and_revision_checks(
     assert "update.install.companion" in by_id
     assert any("odcli-multica @" in arg for arg in by_id["update.install.companion"].argv)
     assert _SHA_B in " ".join(by_id["update.install.companion"].argv)
-    assert by_id["update.verify.companion.version"].argv == (str(companion_launcher), "--version")
+    assert by_id["update.verify.companion.version"].argv == (str(companion_launcher), "--help")
     assert "update.verify.companion.revisions" in by_id
     assert "update.recovery.companion" in by_id
+    install = by_id["update.install.companion"].argv
+    assert install[4] == (
+        "odcli-multica @ git+https://github.com/maximchikAlexandr/odoo-instance-sdk.git"
+        f"@{_SHA_B}#subdirectory=packages/odcli-multica"
+    )
+    assert install[6] == (
+        "odoo-instance-sdk @ git+https://github.com/maximchikAlexandr/odoo-instance-sdk.git"
+        f"@{_SHA_B}"
+    )
+    rollback = by_id["update.recovery.companion"].argv
+    assert rollback[4].endswith(f"@{_SHA_A}#subdirectory=packages/odcli-multica")
+    assert rollback[6].endswith(f"@{_SHA_A}")
     assert any(step.step_id == "update.warn.companion" for step in command.plan.steps)
 
 
+@pytest.mark.parametrize(
+    "revisions",
+    [
+        pytest.param({"odcli-multica": _SHA_A, "odoo-instance-sdk": _SHA_B}, id="package-old"),
+        pytest.param({"odcli-multica": _SHA_B, "odoo-instance-sdk": _SHA_A}, id="sdk-old"),
+    ],
+)
 def test_companion_revision_mismatch_keeps_two_tool_recovery_evidence(
-    monkeypatch: pytest.MonkeyPatch, user_root: Path, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    user_root: Path,
+    tmp_path: Path,
+    revisions: dict[str, str],
 ) -> None:
     executable = tmp_path / "odcli"
     executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -721,13 +759,7 @@ def test_companion_revision_mismatch_keeps_two_tool_recovery_evidence(
     provenance = replace(_provenance(executable=executable), companion=companion)
     _patch_distribution(monkeypatch, _FakeDist())
     _patch_provenance(monkeypatch, provenance)
-    executor = _executor_factory(
-        {
-            "companion_revision_json": json.dumps(
-                {"odcli-multica": _SHA_B, "odoo-instance-sdk": _SHA_A}
-            )
-        }
-    )
+    executor = _executor_factory({"companion_revision_json": json.dumps(revisions)})
 
     result = update(ref=_SHA_B, executor=executor)
 
