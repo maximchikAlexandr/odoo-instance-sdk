@@ -24,10 +24,13 @@ from odoo_instance_sdk.commands.output import (
     JsonObject,
     OutputDocument,
     OutputMode,
+    fail,
     run_or_preview,
 )
 from odoo_instance_sdk.commands.cli_parts.init_registration import register_init_command
+from odoo_instance_sdk.commands.config import register_config_commands
 from odoo_instance_sdk.commands.prepare_venv import register_prepare_venv_command
+from odoo_instance_sdk.commands.scaffold import register_scaffold_command
 from odoo_instance_sdk.commands.pg import (
     postgres_group as _postgres_group,
     psql as _psql,
@@ -403,6 +406,7 @@ class _LazyCommand(click.RichCommand):  # type: ignore[misc,valid-type]
 
 def _load_env_group() -> click.Group:
     import odoo_instance_sdk.commands.env.list as _env_list_commands  # noqa: F401
+    import odoo_instance_sdk.commands.env.recovery as _env_recovery_commands  # noqa: F401
     from odoo_instance_sdk.commands.env import env_group
 
     return env_group
@@ -430,6 +434,12 @@ def _load_test_command() -> click.Command:
     from odoo_instance_sdk.commands.test import test_command
 
     return test_command
+
+
+def _load_inspect_group() -> click.Group:
+    from odoo_instance_sdk.commands.inspect import inspect_group
+
+    return inspect_group
 
 
 def _lazy_command(*, name: str, help: str, loader: Callable[[], click.Command]) -> click.Command:
@@ -524,7 +534,36 @@ class _OdcliCliGroup(click.RichGroup):  # type: ignore[misc,valid-type]
             subcommand = ctx.invoked_subcommand
             if subcommand is not None and subcommand != "update":
                 assert_update_not_blocking(subcommand)
-        super().invoke(ctx)
+        try:
+            super().invoke(ctx)
+        except click.UsageError as error:
+            usage_context = error.ctx
+            if usage_context is None:
+                raise
+            output_format = usage_context.params.get("output_format")
+            if output_format not in {OutputMode.JSON.value, OutputMode.TOON.value}:
+                raise
+            if usage_context.command.name in {"run", "shell"} and not usage_context.params.get(
+                "dry_run", False
+            ):
+                raise
+            if usage_context.params.get("watch", False) or usage_context.params.get(
+                "follow", False
+            ):
+                raise
+            path: list[str] = []
+            current: click.Context | None = usage_context
+            while current is not None and current.parent is not None:
+                if current.command.name is not None:
+                    path.append(current.command.name)
+                current = current.parent
+            fail(
+                OutputMode(output_format),
+                ".".join(reversed(path)),
+                error.format_message(),
+                dry_run=usage_context.params.get("dry_run", False),
+                usage=True,
+            )
 
 
 @click.rich_config(  # type: ignore[operator]
@@ -543,6 +582,7 @@ class _OdcliCliGroup(click.RichGroup):  # type: ignore[misc,valid-type]
                     "name": "Development",
                     "commands": [
                         "test",
+                        "inspect",
                         "module",
                         "git",
                         "translations",
@@ -557,7 +597,10 @@ class _OdcliCliGroup(click.RichGroup):  # type: ignore[misc,valid-type]
         },
     }
 )
-@click.group(cls=_OdcliCliGroup)
+@click.group(
+    cls=_OdcliCliGroup,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
 @click.option(
     "--version",
     is_flag=True,
@@ -593,6 +636,14 @@ cli.add_command(
     _lazy_command(name="test", help="Select and run Odoo tests.", loader=_load_test_command),
     name="test",
 )
+cli.add_command(
+    _LazyGroup(
+        name="inspect",
+        help="Read bounded Odoo model, field, and XML-ID metadata.",
+        loader=_load_inspect_group,
+    ),
+    name="inspect",
+)
 cli.add_command(db_group, name="db")
 cli.add_command(backup_group, name="backup")
 cli.add_command(remote_group, name="remote")
@@ -620,14 +671,32 @@ cli.add_command(
 _rich_command = cast("Callable[..., click.Command]", click.RichCommand)
 _rich_group = cast("Callable[..., click.Group]", click.RichGroup)
 
+_RUN_HELP = (
+    "Start resolved Odoo in the foreground or detached.\n\n"
+    "Examples:\n"
+    "  odcli run --dry-run\n"
+    "  odcli run --dry-run -- --stop-after-init\n\n"
+    "Native Odoo arguments must follow a literal `--` delimiter.\n"
+    "Use --dry-run for a read-only plan; Rich/JSON/TOON output options require --dry-run."
+)
+_EXEC_HELP = (
+    "Execute a Python script in Odoo.\n\n"
+    "Examples:\n"
+    "  odcli exec ./script.py --dry-run\n"
+    "  odcli exec - --dry-run\n\n"
+    "Use `-` to read source from stdin. Arguments after the script are passed to it; "
+    "use a literal `--` before script arguments that begin with an option. --dry-run "
+    "plans without starting Odoo."
+)
+
 for _name, _help in {
     "stop": "Stop the selected runtime.",
-    "run": "Start resolved Odoo in the foreground or detached.",
+    "run": _RUN_HELP,
     "logs": "Read or follow retained Odoo logs.",
     "shell": "Open an interactive Odoo shell.",
     "monitor": "Start the observability monitor (FastAPI + React UI).",
     "eval": "Evaluate a Python expression in Odoo.",
-    "exec": "Execute a Python script in Odoo.",
+    "exec": _EXEC_HELP,
 }.items():
     cli.add_command(_rich_command(name=_name, help=_help), name=_name)
 for _name, _help in {
@@ -675,6 +744,8 @@ cli.add_command(_unpublish, name="unpublish")
 cli.add_command(_remove, name="remove")
 register_init_command(cli)
 register_prepare_venv_command(cli)
+register_scaffold_command(cli)
+register_config_commands(cli)
 
 
 def _cli_catalog_path(*, ensure_exists: bool = True) -> Path:
