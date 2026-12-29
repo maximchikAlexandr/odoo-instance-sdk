@@ -280,8 +280,15 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
     explicit_env.write_text("ODCLI_GITLAB_TOKEN_ALICE=explicit-token\n", encoding="utf-8")
     explicit_env.chmod(0o600)
     target = explicit_env if explicit else project_env
+    original = target.stat()
+    original_identity = original.st_dev, original.st_ino
+    replacement = tmp_path / "replacement.env"
+    replacement.write_text("ODCLI_GITLAB_TOKEN_ALICE=attacker-token\n", encoding="utf-8")
+    replacement.chmod(0o600)
+    prepared_replacement = replacement.stat()
+    replacement_identity = prepared_replacement.st_dev, prepared_replacement.st_ino
+    assert replacement_identity != original_identity
     displaced = tmp_path / "displaced-env"
-    replacement = tmp_path / "replacement-env"
     original_open = os.open
     swapped = False
 
@@ -295,9 +302,12 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
         nonlocal swapped
         if path == target and dir_fd is None and not swapped:
             target.rename(displaced)
-            replacement.write_text("ODCLI_GITLAB_TOKEN_ALICE=attacker-token\n", encoding="utf-8")
-            replacement.chmod(0o600)
-            replacement.replace(target)
+            held_inode = displaced.stat()
+            assert (held_inode.st_dev, held_inode.st_ino) == original_identity
+            os.replace(replacement, target)
+            current_replacement = target.stat()
+            assert (current_replacement.st_dev, current_replacement.st_ino) == replacement_identity
+            assert (current_replacement.st_dev, current_replacement.st_ino) != original_identity
             swapped = True
         return original_open(path, flags, mode, dir_fd=dir_fd)
 
@@ -308,6 +318,7 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
         load_environment_file(target)
 
     assert swapped
+    assert replacement_identity != original_identity
     assert "attacker-token" not in str(failure.value)
 
 

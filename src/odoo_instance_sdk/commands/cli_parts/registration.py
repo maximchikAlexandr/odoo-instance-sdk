@@ -402,6 +402,7 @@ class _LazyCommand(click.RichCommand):  # type: ignore[misc,valid-type]
 
 def _load_env_group() -> click.Group:
     import odoo_instance_sdk.commands.env.list as _env_list_commands  # noqa: F401
+    import odoo_instance_sdk.commands.env.recovery as _env_recovery_commands  # noqa: F401
     from odoo_instance_sdk.commands.env import env_group
 
     return env_group

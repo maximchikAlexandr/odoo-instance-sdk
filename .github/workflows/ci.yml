@@ -62,8 +62,9 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
-      - run: uv sync --frozen --group type-check
+      - run: uv sync --frozen --group type-check --all-packages
       - run: make types
+      - run: uv run mypy --strict packages/odcli-openspec/src
 
   offline-tests:
     runs-on: ubuntu-latest
@@ -77,7 +78,7 @@ jobs:
           python-version: "3.12"
       - run: uv sync --frozen --group test --all-packages
       - run: make test
-      - run: uv run pytest -q -o addopts='' packages/odcli-multica/tests
+      - run: uv run pytest -q -o addopts='' packages/odcli-multica/tests packages/odcli-openspec/tests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -162,6 +163,20 @@ jobs:
       - run: uv sync --frozen --group test
       - run: uv run pytest -q -o addopts='' -o timeout_method=thread tests/unit/project/test_prepare_venv.py tests/unit/test_integrated_init_venv.py -k 'real_platform_backend or integrated or init_help'
 
+  pgadmin-docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y acl
+      - run: uv sync --frozen --group test
+      - run: ODCLI_PGADMIN_DOCKER_SMOKE=1 uv run pytest -q -o addopts='' tests/integration/test_pgadmin_docker_smoke.py
+
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -179,6 +194,27 @@ jobs:
           python-version: "3.12"
       - run: uv sync --frozen --group test
       - run: make package
+      - name: Isolate odcli-openspec wheels
+        run: |
+          uv build --package odcli-openspec --no-sources --out-dir dist/openspec
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+          wheels = list(Path("dist").glob("odoo_instance_sdk-*.whl"))
+          assert len(wheels) == 1, wheels
+          names = zipfile.ZipFile(wheels[0]).namelist()
+          assert not any("odcli_openspec" in name for name in names)
+          PY
+          uv venv --python 3.12 /tmp/odcli-core
+          uv pip install --python /tmp/odcli-core/bin/python dist/odoo_instance_sdk-*.whl
+          if /tmp/odcli-core/bin/python -c "import odcli_openspec" >/dev/null 2>&1; then
+            echo "core wheel installed the extension" >&2
+            exit 1
+          fi
+          uv venv --python 3.12 /tmp/odcli-both
+          uv pip install --python /tmp/odcli-both/bin/python dist/odoo_instance_sdk-*.whl dist/openspec/*.whl
+          /tmp/odcli-both/bin/odcli env checkout --help | grep -q -- --openspec-change
+          /tmp/odcli-both/bin/odcli-openspec env bind --help
       - uses: actions/upload-artifact@v4
         with:
           name: dist
