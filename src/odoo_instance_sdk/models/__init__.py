@@ -17,11 +17,13 @@ from odoo_instance_sdk.models.debug import *  # noqa: F403
 from odoo_instance_sdk.models.deps import *  # noqa: F403
 from odoo_instance_sdk.models.footprint import *  # noqa: F403
 from odoo_instance_sdk.models.git import *  # noqa: F403
+from odoo_instance_sdk.models.inspection import *  # noqa: F403
 from odoo_instance_sdk.models.module import *  # noqa: F403
 from odoo_instance_sdk.models.monitor import *  # noqa: F403
 from odoo_instance_sdk.models.postgres import *  # noqa: F403
 from odoo_instance_sdk.models.process_inventory import *  # noqa: F403
 from odoo_instance_sdk.models.project_removal import *  # noqa: F403
 from odoo_instance_sdk.models.runtime import *  # noqa: F403
+from odoo_instance_sdk.models.scaffold import *  # noqa: F403
 from odoo_instance_sdk.models.testing import *  # noqa: F403
 from odoo_instance_sdk.models.update import *  # noqa: F403

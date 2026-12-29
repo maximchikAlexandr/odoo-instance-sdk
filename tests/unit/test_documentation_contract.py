@@ -10,8 +10,12 @@ import pytest
 
 from odoo_instance_sdk.cli import cli
 from odoo_instance_sdk.commands.cli_parts.registration import _ensure_callbacks_loaded
-from tests.fixtures.architecture_inventory import DIRECT_OUTPUT_WRITES
-from tests.unit.test_architecture_inventory import _discover_output_writes
+from tests.fixtures.architecture_inventory import OUTPUT_WRITE_REASONS
+from tests.fixtures.output_writes import (
+    discover_output_writes,
+    render_output_document,
+    source_modules,
+)
 
 _ensure_callbacks_loaded()
 
@@ -22,13 +26,15 @@ INVENTORY = re.compile(
     r"<!-- cli-command-inventory:start -->(.*?)<!-- cli-command-inventory:end -->",
     re.DOTALL,
 )
-COMMAND = re.compile(r"^- `odcli ([^`]+)` — \S.+\.$", re.MULTILINE)
+COMMAND = re.compile(
+    r"^- `odcli ((?:[a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*))` — \S.+\.$",
+    re.MULTILINE,
+)
 FENCE = re.compile(r"^```([^\n]*)\n(.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 LINK = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
 OUTPUT_ALLOWLIST_SECTION = re.compile(
     r"^### Direct output writes\n(.*?)(?=^### |\Z)", re.MULTILINE | re.DOTALL
 )
-OUTPUT_ALLOWLIST_LOCATION = re.compile(r"^- `([^:]+):(\d+)(?:-(\d+))?`", re.MULTILINE)
 
 
 def _leaf_commands(group: click.Group, prefix: tuple[str, ...] = ()) -> set[str]:
@@ -62,18 +68,6 @@ def _documented_to_cli_spelling(group: click.Group, prefix: tuple[str, ...] = ()
 def _fences(path: Path, language: str) -> tuple[str, ...]:
     text = path.read_text(encoding="utf-8")
     return tuple(body for info, body in FENCE.findall(text) if info.strip() == language)
-
-
-def _documented_output_writes(path: Path) -> set[tuple[str, int]]:
-    text = path.read_text(encoding="utf-8")
-    section = OUTPUT_ALLOWLIST_SECTION.search(text)
-    assert section is not None
-    locations: set[tuple[str, int]] = set()
-    for match in OUTPUT_ALLOWLIST_LOCATION.finditer(section.group(1)):
-        start = int(match.group(2))
-        end = int(match.group(3) or start)
-        locations.update((match.group(1), line) for line in range(start, end + 1))
-    return locations
 
 
 @pytest.mark.unit
@@ -129,9 +123,19 @@ def test_relative_markdown_links_resolve(path: Path) -> None:
 
 @pytest.mark.unit
 def test_execution_boundary_documents_current_output_inventory() -> None:
-    documented = _documented_output_writes(ROOT / "docs" / "execution-boundary.md")
-    assert documented == set(DIRECT_OUTPUT_WRITES)
-    assert documented == _discover_output_writes()
+    guide = (ROOT / "docs/execution-boundary.md").read_text(encoding="utf-8")
+    section = OUTPUT_ALLOWLIST_SECTION.search(guide)
+    assert section is not None
+    assert "OUTPUT_WRITE_REASONS" in section.group(1)
+    assert ".artifacts/cli-contracts/output-writes.md" in section.group(1)
+    assert "scripts/check_e2e_contract.py --write" in section.group(1)
+    assert not re.search(r"\.py:\d+", section.group(1))
+    documented = render_output_document().splitlines()[2:]
+    findings = discover_output_writes(source_modules())
+    assert len(documented) == len(findings) == len(OUTPUT_WRITE_REASONS)
+    for (path, scope, call), line in findings:
+        reason = OUTPUT_WRITE_REASONS[path, scope, call]
+        assert f"- `{path}:{line}` — `{scope}` — `{call}` — {reason}" in documented
 
 
 @pytest.mark.unit

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Automatic main-project HTTP port assignment with persisted restart reuse,
+  explicit-pin conflict guidance, and detached output provenance
 - CLI-first project and environment workflows, including changed-test selection,
   module operations, dependency verification, translation export, and VS Code generation
 - Manifest-safe module discovery, deterministic dependency planning, optional `msgfmt`
@@ -38,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   versioned applied-settings evidence, and read-only doctor drift diagnosis
 
 ### Changed
+- Document the supported JSON/TOON usage-error boundary, sanitized expected
+  failures, project-scoped `env show` collection, lightweight metadata startup,
+  and inherited `-h`/`--help` examples and constraints.
 - Make identical Compose init resumable and keep no-op `dry_run` metadata
   truthful; retain exact `incomplete` restore evidence for guarded diagnosis,
   retry, and drop, and synchronize project-owned generated `db_name`/`dbfilter`

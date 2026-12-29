@@ -39,13 +39,21 @@ odcli module test MODULE... [OPTIONS]
 odcli translations export --module MODULE... [OPTIONS]
 odcli deps verify [OPTIONS]
 odcli vscode generate [OPTIONS]
+odcli debug start [OPTIONS]
+odcli debug continue [OPTIONS] [-- COMMAND...]
+odcli debug context [OPTIONS]
+odcli debug eval EXPR [OPTIONS]
+odcli debug step [over|in|out]
+odcli debug pause
+odcli debug restart
+odcli debug stop
 odcli ps [OPTIONS]
 ```
 
 #### Scenario: Help shows full command surface
 
 - **WHEN** `odcli --help` runs
-- **THEN** shows init, canonical remove with alternate spelling rm, env, run, logs, shell, doctor, monitor, eval, exec, test, module, translations, deps, vscode, ps
+- **THEN** shows init, canonical remove with alternate spelling rm, env, run, logs, shell, doctor, monitor, eval, exec, test, module, translations, deps, vscode, debug, ps
 
 ### Requirement: CLI not a third runtime
 
@@ -158,7 +166,7 @@ This is the project-identity projection of the instance-command order: explicit 
 
 ### Requirement: Environment resolution for instance commands
 
-Instance commands (`run`, `logs`, `shell`, `eval`, `exec`, `test`, `module`, `translations`, `deps verify`, and `vscode generate`) MUST consume the shared `environment | project` resolver. Commands whose required state is available from either context MUST operate on both. A command that requires environment-owned state or lifecycle metadata MUST reject project context with an actionable error and MUST NOT fabricate an environment.
+Instance commands (`run`, `logs`, `shell`, `eval`, `exec`, `test`, `module`, `translations`, `deps verify`, `vscode generate`, and `debug`) MUST consume the shared `environment | project` resolver. Commands whose required state is available from either context MUST operate on both. A command that requires environment-owned state or lifecycle metadata MUST reject project context with an actionable error and MUST NOT fabricate an environment. `debug` requires a ready environment UUID and MUST reject project-only context before creating a session.
 
 Test target, working-directory, and addon resolution MUST begin only after runtime context is resolved and MUST NOT select a different environment or project.
 
@@ -187,6 +195,11 @@ Test target, working-directory, and addon resolution MUST begin only after runti
 - **WHEN** `odcli --env "feat" test sale` matches two environments
 - **THEN** it fails with the candidate list and performs no addon, Git, preflight, project fallback, or Odoo work
 
+#### Scenario: Debug rejects a project-only checkout
+
+- **WHEN** `odcli debug start` resolves only an initialized project
+- **THEN** it fails before daemon or Odoo spawn and does not invent an environment id
+
 ### Requirement: Command-specific context rules
 
 Command-specific context handling MUST follow these rules.
@@ -213,11 +226,11 @@ Command-specific context handling MUST follow these rules.
 
 ### Requirement: Stable machine output
 
-The exact bounded structured leaf inventory is: `init`, `remove`, `doctor`, `env checkout`, `env list`, `env remove`, `env sync`, `backup list`, `backup show`, `backup validate`, `backup delete`, `db refresh`, `db reset-admin-password`, `db list`, `db restore`, `db drop`, `resource list`, `resource doctor`, `eval`, `exec`, `test`, `module list`, `module update`, `module test`, `translations export`, `deps verify`, `vscode generate`, `ps`, `db locks`, `db stats`, `db bloat`, `db init-monitoring`, `postgres approve-image`, `postgres status`, `postgres up`, and `postgres stop`. Each SHALL accept command-local `--format rich|json|toon`; `rich` SHALL be the default. Removed `--json` SHALL be an ordinary Click usage error with exit code `2`. `--format json` SHALL be the only JSON selector. Supplying `--json` with `--format` SHALL also be a Click usage error with exit code `2`. During normal execution, `run`, interactive `shell`, `psql`, and `logs --follow` SHALL remain raw-streaming and SHALL not emit document output or use a Rich live wrapper. Eligible spawning `run` and `shell` SHALL accept document-format options only together with `--dry-run`; those dry-run paths SHALL suppress native execution and emit one bounded plan document in Rich, JSON, or TOON. `psql --dry-run` SHALL remain an explicit plan-only exception that emits the shared sanitized native command plan without spawning; normal `psql` remains raw passthrough and SHALL continue to reject `--format` and `--json`.
+The bounded structured leaf inventory SHALL be the current test-owned `PUBLIC_LEAF_CASES` entries classified as document-capable, including their declared dry-run variants; this change SHALL NOT create or freeze a second leaf-name list. Each bounded leaf SHALL accept its registered command-local `--format rich|json|toon`; `rich` SHALL be the default. Removed `--json` SHALL be an ordinary Click usage error with exit code `2`. `--format json` SHALL be the only JSON selector. Supplying `--json` with `--format` SHALL also be a Click usage error with exit code `2`. During normal execution, `run`, interactive `shell`, `psql`, and `logs --follow` SHALL remain raw-streaming and SHALL not emit document output or use a Rich live wrapper. Eligible spawning `run` and `shell` SHALL accept document-format options only together with `--dry-run`; those dry-run paths SHALL suppress native execution and emit one bounded plan document in Rich, JSON, or TOON. `psql --dry-run` SHALL remain an explicit plan-only exception that emits the shared sanitized native command plan without spawning; normal `psql` remains raw passthrough and SHALL continue to reject `--format` and `--json`.
 
 The CLI SHALL define one CLI-only `OutputMode` with values `rich`, `json`, and `toon`. The mode and envelope types SHALL NOT become public SDK models or FastAPI response models. Each successful or failed bounded operation SHALL first build one JSON-safe CLI envelope v1 containing `schema_version`, `ok`, `command`, `context`, `provenance`, `dry_run`, and `warnings`; success SHALL contain equal `result` and `data`, while failure SHALL omit top-level `result` and `data` and SHALL contain stable `error.code` and sanitized `error.message`. `error` SHALL additionally contain an operation-specific JSON-safe `details` field when the capability contract requires structured diagnostics; failures without structured details SHALL omit it and retain their existing v1 shape.
 
-JSON and TOON SHALL serialize that exact envelope without building format-specific result graphs. Decoding a TOON document with the selected strict decoder SHALL yield the same JSON value as decoding JSON output for the same operation. Machine modes SHALL emit exactly one UTF-8 document to stdout with no ANSI, prompt, status, progress, or external log text; diagnostics SHALL go to stderr. Renderer selection SHALL NOT change operation execution, exception mapping, or exit code. Native Click parse failures that occur before output-mode resolution SHALL retain Click's stderr usage output and exit code `2`.
+JSON and TOON SHALL serialize that exact envelope without building format-specific result graphs. Decoding a TOON document with the selected strict decoder SHALL yield the same JSON value as decoding JSON output for the same operation. Machine modes SHALL emit exactly one UTF-8 document to stdout with no ANSI, prompt, status, progress, or external log text; diagnostics SHALL go to stderr. Renderer selection SHALL NOT change operation execution, exception mapping, or exit code. When a canonical bounded leaf or its supported dry-run has a valid explicit `--format json` or `--format toon`, parameter conversion, required-argument, range, choice, and typed `--fields` validation failures SHALL emit the same envelope with `error.code="usage_error"`, exit `2`, and no operation effects. The JSON and TOON documents SHALL encode the same envelope. Unknown commands, invalid or missing format selectors, and normal native/live modes outside the bounded contract SHALL retain Click's stderr usage output and exit `2`. The implementation SHALL reuse Click's command tree and the shared output pipeline and SHALL NOT parse argv a second time.
 
 For `remove`, `env remove`, `backup delete`, `db restore`, and `db drop`, JSON and TOON document modes SHALL never call `click.confirm`. Without the operation's required explicit confirmation, they SHALL NOT execute mutation and SHALL emit exactly one sanitized failure envelope with `error.code="confirmation_required"` and exit code `1`. `remove --purge` SHALL require the exact `--confirm-project` token and SHALL NOT accept `--yes` as a substitute. Other listed lifecycle commands retain their existing `--yes` contract. Dry-run SHALL never prompt and SHALL remain non-mutating.
 
@@ -314,6 +327,12 @@ Rich renderers SHALL remain adjacent to the concrete commands whose typed result
 - **THEN** each appears exactly once in test-owned `PUBLIC_LEAF_CASES` as `mutating-or-spawning` with required dry-run support
 - **AND** no file, database, configuration, process, route, container, volume, or catalogue mutation occurs
 
+#### Scenario: Debug leaves are bounded
+
+- **WHEN** the characterization gate exercises every `debug` verb with `--dry-run` in Rich, JSON, and TOON
+- **THEN** each verb appears once in `PUBLIC_LEAF_CASES` with a public debug SDK primitive and required dry-run support
+- **AND** `--json` on a debug verb exits `2` before any session work
+
 #### Scenario: Database drop is a canonical bounded leaf
 
 - **WHEN** the stable machine-output characterization gate exercises `db drop DATABASE --dry-run` in every shared format
@@ -329,6 +348,22 @@ Rich renderers SHALL remain adjacent to the concrete commands whose typed result
 
 - **WHEN** `odcli env remove ENV --yes --format json` or `--format toon` is invoked
 - **THEN** the same removal operation runs once and its result is emitted as one document under the normal renderer-independent exit mapping
+
+#### Scenario: Supported machine usage error
+- **WHEN** a canonical bounded leaf with valid explicit JSON or TOON format receives an invalid number, rejected range, unknown typed field, or missing required argument
+- **THEN** stdout contains exactly one v1 failure document with `error.code="usage_error"`, exit code is `2`, stderr has no competing Rich usage document, and no operation runs
+
+#### Scenario: Unsupported parse boundary stays native
+- **WHEN** the command is unknown, the format selector is invalid or unresolved, or a native/live path has no supported document contract
+- **THEN** Click writes its normal human usage error to stderr, exits `2`, and no machine document is invented
+
+#### Scenario: TOON usage error is semantically equal to JSON
+- **WHEN** the same supported validation failure is emitted once as JSON and once as TOON
+- **THEN** strict TOON decoding and JSON decoding produce equal envelope values
+
+#### Scenario: Secrets remain redacted
+- **WHEN** any bounded success, operation failure, or supported usage failure is emitted
+- **THEN** every machine or Rich message redacts passwords, config bodies, sensitive environment values, captured secrets, and unsafe terminal control text
 
 ### Requirement: Exit codes
 
@@ -584,12 +619,12 @@ Errors дают non-zero; warnings остаются в output. `doctor --fix` н
 
 ### Requirement: Automation commands
 
-`eval`, `exec`, `test`, `module`, `translations export`, `deps verify` и `vscode generate` MUST входить в CLI. Новых public resources MUST NOT добавляться. RPC fallback MUST NOT использоваться. `eval`/`exec`/`test`/`module`/`translations` MUST использовать `run_shell_script()` или существующий exclusive variant того же Odoo shell primitive.
+`eval`, `exec`, `test`, `module`, `translations export`, `deps verify` и `vscode generate` MUST входить в CLI. Those shell-automation commands MUST NOT add a new public resource. The headless debug capability MAY add one public debug resource, and that resource MUST NOT replace or wrap `eval` or `exec`. RPC fallback MUST NOT использоваться. `eval`/`exec`/`test`/`module`/`translations` MUST использовать `run_shell_script()` или существующий exclusive variant того же Odoo shell primitive.
 
 #### Scenario: Help lists automation commands
 
 - **WHEN** `odcli --help` runs
-- **THEN** shows `eval`, `exec`, `test`, `module`, `translations`, `deps`, `vscode`
+- **THEN** shows `eval`, `exec`, `test`, `module`, `translations`, `deps`, `vscode`, `debug`
 
 ### Requirement: `eval` and `exec`
 
@@ -715,7 +750,13 @@ odcli vscode generate
 odcli vscode generate --write
 ```
 
-The command SHALL accept the shared `environment | project` context. In project context it SHALL derive Python, Odoo entry point, source config, repository root, and configured database from the initialized project; in environment context it SHALL preserve existing generated-config and recorded-runtime behavior. The generated profile SHALL reuse the same resolved runtime/argv source as `odcli run`, including safe `default_run_args` from the resolved project manifest, which SHALL appear in `args` exactly once. An empty `default_run_args` list SHALL add no arguments. Validation of disallowed managed-override families SHALL be preserved. The profile SHALL NOT include automatic module update/install arguments or secrets. Default SHALL print one debugpy profile; `--write` SHALL atomically create a missing `.vscode/launch.json` and SHALL NOT rewrite existing JSONC. `--dry-run` SHALL report the intended write without creating directories or files. Rich, JSON, and TOON SHALL use the shared output contract.
+The command SHALL accept the shared `environment | project` context. In project context it SHALL derive Python, Odoo entry point, source config, repository root, and configured database from the initialized project; in environment context it SHALL preserve existing generated-config and recorded-runtime behavior. The generated profile SHALL reuse the same resolved runtime/argv source as `odcli run`, including safe `default_run_args` from the resolved project manifest, which SHALL appear in `args` exactly once. An empty `default_run_args` list SHALL add no arguments. Validation of disallowed managed-override families SHALL be preserved. The profile SHALL NOT include automatic module update/install arguments or secrets. Default SHALL print one debugpy profile. Rich, JSON, and TOON SHALL use the shared output contract.
+
+`--write` SHALL create a missing `.vscode/launch.json`. When the file exists and has no SDK-owned Odoo profile, `--write` SHALL insert one while preserving unrelated configurations, compounds, JSONC comments, and other settings. Ownership SHALL be a stable SDK identity bound to the project or environment. A display name SHALL NOT prove ownership, and an unrelated profile with the same name SHALL remain untouched.
+
+The file SHALL retain enough information about the last successfully generated profile to distinguish a resolved-runtime change from a manual edit. An unchanged managed profile SHALL be updated. A profile that already matches the resolved runtime SHALL produce no write. A manual edit SHALL be reported as a field-level conflict and SHALL NOT be overwritten. Invalid or ambiguous JSONC SHALL fail without modification. The write SHALL be atomic and SHALL recheck that the source bytes have not changed between planning and replacement.
+
+`--dry-run` SHALL report create, update, no-op, or conflict, including the exact changed fields, and SHALL use the same captured change and resolved runtime as apply. The implementation SHALL edit only the SDK-owned profile and SHALL NOT serialize the whole document as plain JSON.
 
 #### Scenario: Print profile
 
@@ -725,7 +766,27 @@ The command SHALL accept the shared `environment | project` context. In project 
 #### Scenario: Existing JSONC is preserved
 
 - **WHEN** `--write` targets an existing `.vscode/launch.json`
-- **THEN** the command refuses to overwrite it in either context
+- **THEN** comments, compounds, unrelated profiles, and a same-name profile without the SDK identity stay byte-stable except for the inserted or updated SDK-owned profile
+
+#### Scenario: Missing file is created
+
+- **WHEN** `--write` targets a project whose `.vscode/launch.json` is absent
+- **THEN** the file is created atomically with one SDK-owned profile
+
+#### Scenario: User profiles stay beside the managed profile
+
+- **WHEN** `--write` finds an existing JSONC file with comments, compounds, and profiles that lack the SDK identity
+- **THEN** those parts are unchanged and one owned profile is inserted
+
+#### Scenario: Manual edit conflicts
+
+- **WHEN** the SDK-owned profile differs from the last generated profile by a manual field edit
+- **THEN** the command reports the conflicting fields and does not modify the file
+
+#### Scenario: Current profile is a no-op
+
+- **WHEN** the SDK-owned profile already matches the resolved runtime
+- **THEN** `--write` reports a no-op and does not change the file bytes
 
 #### Scenario: Project default_run_args appear in profile
 
@@ -742,11 +803,16 @@ The command SHALL accept the shared `environment | project` context. In project 
 - **WHEN** `default_run_args` contains a managed-override family such as `--config`
 - **THEN** the command fails before profile generation with a sanitized actionable error
 
+#### Scenario: Dry-run and apply share one change
+
+- **WHEN** `odcli vscode generate --write --dry-run` reports an update
+- **THEN** no file is written, and a later apply of that same captured change writes only the reported fields
+
 ### Requirement: Instance commands share one ready path
 
 Project-capable instance commands MUST obtain the client, resolved `environment | project` context, and `OdooInstance` through one shared internal path. Command bodies MUST NOT duplicate context precedence, runtime verification, instance construction, or client construction. Environment-only commands MUST narrow the shared result explicitly and reject project context.
 
-Port preflight remains specific to `run`.
+HTTP port preflight applies to `run` and to `debug start`. Both MUST use the existing free-port check before spawn.
 
 #### Scenario: Eval and run share resolve
 
@@ -758,11 +824,16 @@ Port preflight remains specific to `run`.
 - **WHEN** an environment lifecycle operation is invoked from only the main project checkout without an environment selector
 - **THEN** it does not treat the project as a development environment
 
+#### Scenario: Debug start checks the HTTP port
+
+- **WHEN** `odcli debug start` finds the resolved HTTP port occupied
+- **THEN** it fails with the existing port conflict before Odoo spawn
+
 ### Requirement: CLI does not open the catalog
 
 CLI command bodies, printers и env-list rendering MUST NOT вызывать `get_catalog()` и MUST NOT писать `last_used_at` или environment events напрямую.
 
-`odcli run` MUST вызвать `EnvironmentResource.record_use()` после free-port preflight и MUST NOT вызывать его при `port-conflict`. Other instance commands MUST NOT record `use`.
+`odcli run` MUST вызвать `EnvironmentResource.record_use()` после free-port preflight и MUST NOT вызывать его при `port-conflict`. `odcli debug start` MUST call the same `EnvironmentResource.record_use()` after its free-port preflight succeeds and MUST NOT call it when preflight fails. Other instance commands MUST NOT record `use`.
 
 JSON envelope v1 MUST остаться: `schema_version`, `ok`, `command`, `context`, `provenance`, `dry_run`, `warnings`; success — одинаковые `result` и `data`; error — `error.code` + sanitized `error.message`. Один shared emit path.
 
@@ -783,10 +854,15 @@ Entry point MUST остаться `odoo_instance_sdk.cli:cli`. Имена ком
 - **WHEN** `odcli run` finds a free port
 - **THEN** `EnvironmentResource.record_use()` writes `last_used_at` and `use/succeeded` before `run_foreground()`
 
+#### Scenario: Successful debug start records use
+
+- **WHEN** `odcli debug start` passes the free-port preflight
+- **THEN** `EnvironmentResource.record_use()` writes `last_used_at` and `use/succeeded` before the daemon spawn
+
 #### Scenario: Help still lists full command surface
 
 - **WHEN** `odcli --help` runs
-- **THEN** shows init, env, run, logs, shell, doctor, monitor, eval, exec, test, module, translations, deps, vscode, ps
+- **THEN** shows init, env, run, logs, shell, doctor, monitor, eval, exec, test, module, translations, deps, vscode, debug, ps
 
 ### Requirement: `odcli env list`
 
@@ -2748,3 +2824,144 @@ CLI help and maintained documentation SHALL identify `<ODCLI_USER_ROOT>/.env` as
 #### Scenario: MR result reports assignee safely
 - **WHEN** `odcli-multica gitlab mr publish` applies an explicit or configured assignee
 - **THEN** Rich, JSON, and TOON output report the same ID, username, and selection source without calling that user a reviewer
+
+### Requirement: Ticket-based branch rename CLI leaf
+
+The existing `odcli git` group SHALL register `rename-branch TICKET` as a bounded `mutating-or-spawning` leaf. It SHALL use the existing root `--project` and `--env` selectors and exact cwd resolution, delegate only to `GitResource.rename_branch_command()`, accept the established `--dry-run` and Rich/JSON/TOON output options, and SHALL NOT introduce a new top-level group, a Jira/Multica selector, a repository-only parallel implementation, or a second command authority.
+
+#### Scenario: Project selection
+- **WHEN** a caller runs `odcli --project PATH git rename-branch ICODE-91`
+- **THEN** the command resolves that registered project, delegates the validated ticket to the public SDK primitive, and reports the previous and selected branch names
+
+#### Scenario: Environment selection
+- **WHEN** a caller selects an exact registered environment through `--env` or the existing cwd rules
+- **THEN** the command renames only that environment checkout's current branch through the same SDK primitive
+
+#### Scenario: Invalid ticket
+- **WHEN** `TICKET` does not match the existing tracker-neutral uppercase ticket-key validation
+- **THEN** Click returns an actionable usage error before SDK, catalogue, Git, or network inspection
+
+#### Scenario: Dry-run
+- **WHEN** the caller supplies `--dry-run`
+- **THEN** Rich/JSON/TOON output presents the complete redacted immutable plan and selected name without renaming the branch, changing upstream configuration, or writing catalogue data
+
+#### Scenario: Machine failure
+- **WHEN** detached HEAD, unavailable evidence, changed repository state, or a stale name collision prevents rename
+- **THEN** JSON/TOON returns the established bounded failure envelope and non-zero exit status without traceback or partial success output
+
+### Requirement: Rename leaf inventory and documentation
+
+The test-owned `PUBLIC_LEAF_CASES` SHALL contain exactly one `git rename-branch` row with `classification = mutating-or-spawning`, required dry-run coverage, `sdk_primitive = GitResource.rename_branch_command`, and an explicit E2E disposition and rationale. CLI characterization, output-mode, architecture, and README inventory contracts SHALL include the leaf without creating a production registry or duplicate matrix.
+
+#### Scenario: Canonical inventory includes rename
+- **WHEN** CLI leaf and SDK-first contract tests enumerate registered commands
+- **THEN** `git rename-branch` appears exactly once with its public SDK primitive and dry-run metadata
+
+#### Scenario: README matches executable help
+- **WHEN** documentation inventory tests compare README markers with the Click command tree
+- **THEN** `git rename-branch TICKET` is documented exactly once with project/environment selector and local-only behavior
+
+### Requirement: Expected CLI failures are bounded and actionable
+
+The CLI SHALL classify invalid UTF-8 input and expected local filesystem access failures at the existing command boundary without catching unrelated programming errors. Rich mode SHALL emit a short sanitized reason and a safe next action without traceback. Supported JSON and TOON modes SHALL emit exactly one v1 failure envelope with a stable command-specific error code, sanitized message, and non-zero exit. The boundary SHALL NOT weaken access checks, disclose secret paths or values, or use blanket `except Exception` to suppress unknown faults.
+
+#### Scenario: Invalid exec source is controlled
+- **WHEN** `odcli exec` reads a source file containing invalid UTF-8 in Rich, JSON, or TOON mode
+- **THEN** the command exits non-zero without traceback, child execution, ANSI in machine stdout, or leaked source bytes, and a machine mode emits exactly one failure document
+
+#### Scenario: Update access denial is controlled
+- **WHEN** `odcli update --check` encounters an expected permission denial in its local state path
+- **THEN** the command exits non-zero with a sanitized actionable diagnostic or one machine failure document and does not weaken or change the denied permissions
+
+### Requirement: Command help is discoverable and accurate
+
+The root, every group, and every leaf SHALL accept `-h` and `--help` through the common Click context and exit `0` without runtime resolution or mutation. A `-h` token after a literal `--` on a native passthrough command SHALL remain a child argument. Help for `init`, `env create`, `db restore`, `run`, `exec`, and `test` SHALL contain one to three parseable examples and the applicable ordering, selector, input, default/config-source, database-mode, dry-run/read-only/mutation, confirmation, and native/live format constraints. The text SHALL state that integrated `init --venv` is optional and that `prepare-venv` is its explicit refresh/recovery path; it SHALL separately state that owned-checkout `env create --create-venv` is optional. Neither option becomes a new default. Help SHALL explain `exec -` stdin, literal `--` native arguments, and `env show`'s positional selector or cwd behavior without renaming commands or options.
+
+#### Scenario: Short help works throughout the tree
+- **WHEN** `-h` is invoked at root, a representative group, and a representative leaf
+- **THEN** each prints help, exits `0`, and performs no catalogue, runtime, network, snapshot, or mutation work
+
+#### Scenario: Native child short help is preserved
+- **WHEN** a passthrough command receives literal `-- -h`
+- **THEN** OdCLI passes `-h` to the child unchanged rather than opening OdCLI help
+
+#### Scenario: Documented examples match registration
+- **WHEN** the added examples are parsed or dry-run under isolated fixtures
+- **THEN** their options, ordering, selectors, defaults, and safety claims match the registered command and no real mutation occurs
+
+### Requirement: SDK-first inspect command group
+
+The CLI SHALL register `odcli inspect model MODEL`, `odcli inspect field MODEL FIELD`, and `odcli inspect ref XMLID`. Each leaf SHALL use the existing root context order, preserve explicit root `--env` precedence, and delegate to exactly one matching public `OdooInspector` operation. Inspect callbacks SHALL NOT construct Odoo scripts or require an HTTP server.
+
+#### Scenario: Project-context model inspection
+
+- **WHEN** `odcli inspect model res.partner --format json` runs inside an initialized default checkout with no HTTP server
+- **THEN** the CLI resolves that project, delegates once to `instance.inspector.model_command("res.partner")`, and returns its bounded result
+
+#### Scenario: Explicit environment field inspection
+
+- **WHEN** `odcli --env ENV inspect field res.partner email --format toon` runs from outside the environment worktree
+- **THEN** root environment selection wins and the CLI delegates once to the field inspector for that environment
+
+#### Scenario: Inspect options remain narrow
+
+- **WHEN** inspect help and parser contracts are inspected
+- **THEN** no inspect leaf exposes command-local environment selection, dry-run, query/domain, field-value, write, SQL, recursive, or HTTP-server options
+
+### Requirement: Inspect typed output parity and safety
+
+Rich, JSON, and TOON inspect output SHALL project the same frozen SDK fields and missing-object state. Decoded JSON and TOON values SHALL be equal, and Rich SHALL add no registry or record data. Machine stdout SHALL contain one clean document; sanitized diagnostics SHALL remain on stderr. Renderer choice SHALL NOT change execution or exit status.
+
+#### Scenario: Missing object has format parity
+
+- **WHEN** the same missing model, field, or XML ID is inspected in Rich, JSON, and TOON modes
+- **THEN** every mode reports `exists=false` with the same nullable metadata and success status
+- **AND** decoded JSON and TOON results are equal
+
+#### Scenario: Existing reference does not leak fields
+
+- **WHEN** `odcli inspect ref base.user_admin` is rendered in every format
+- **THEN** output is limited to XML ID, existence, model, record ID, and bounded display name
+- **AND** it contains no login, password, token, configuration value, arbitrary record value, or callable representation
+
+### Requirement: Canonical inspect leaf inventory
+
+Each inspect leaf SHALL appear exactly once in test-owned `PUBLIC_LEAF_CASES` as bounded read-only with its matching `OdooInspector` SDK primitive, `requires_dry_run=false`, and a focused real-Odoo disposition covering live registry/XML-ID behavior. Production code SHALL NOT add a second command table or import the test inventory.
+
+#### Scenario: Inspect leaves are fully classified
+
+- **WHEN** canonical CLI characterization validates `PUBLIC_LEAF_CASES`
+- **THEN** model, field, and ref each have exactly one row, one matching public SDK primitive, no CLI-only reason, no dry-run requirement, and non-empty focused E2E rationale
+
+### Requirement: Opt-in test profile CLI projection
+
+Top-level `odcli test [TARGET] --profile` SHALL pass `profile=true` into the existing `OdooTestSpec` and runner. Executed results SHALL add one profile object with totals and stable ordered entries. Without the option, the decoded field set SHALL remain unchanged and omit `profile`. Non-executed results SHALL NOT fabricate profile values.
+
+#### Scenario: Profile is additive in all formats
+
+- **WHEN** the same successful `odcli test sale --profile` run is rendered as Rich, JSON, and TOON
+- **THEN** every mode contains the same totals and entry order from the typed profile, and decoded JSON/TOON results are equal
+
+#### Scenario: Ordinary test result is unchanged
+
+- **WHEN** `odcli test sale` executes without `--profile`
+- **THEN** its result contains the pre-change fields and no `profile` key while selection, diagnostics, and exit behavior remain unchanged
+
+#### Scenario: Profile combines with existing selection
+
+- **WHEN** profile is requested with an explicit target or `--changed`
+- **THEN** existing option validation and selection semantics remain authoritative and the selected native run alone supplies profile data
+
+#### Scenario: Profile dry-run is one existing test plan
+
+- **WHEN** `odcli test --changed --profile --dry-run --format json` resolves selected addons
+- **THEN** the output contains the existing immutable test plan with the profile-aware fixed script, contains no fabricated profile result, and starts no Odoo process
+
+### Requirement: Documentation of bounded diagnostics
+
+README and CLI help SHALL show model, field, XML-ID, and test-profile examples and SHALL state the resolved project/environment context, rollback-only inspection, missing-object rule, native Odoo-stat source, and unprofiled compatibility. Documentation SHALL explicitly exclude arbitrary record inspection, writes, raw SQL, profile history, and custom profiling.
+
+#### Scenario: User guidance states the safety boundary
+
+- **WHEN** a developer reads inspect/test help and the SDK examples
+- **THEN** they can run each supported operation and can see that inspection is bounded/read-only and profiling is opt-in/native without inferring a general ORM client or second runner

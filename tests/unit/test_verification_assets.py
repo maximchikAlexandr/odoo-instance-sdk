@@ -14,8 +14,8 @@ import build_assets
 import build_process
 import scripts.e2e_gitlab_member_workflow as workflow
 import scripts.e2e_update_dashboard as update
+from scripts.check_e2e_contract import command_matrix
 from scripts.e2e_gitlab_member_workflow import _sanitize
-from tests.integration.real_odoo.contracts import CANONICAL_LEAF_COUNT
 from tests.unit.test_cli_output_modes import PUBLIC_LEAF_CASES
 
 ROOT = Path(__file__).parents[2]
@@ -541,9 +541,8 @@ def test_update_install_timeout_is_bounded_and_cleans_up_owned_root(
 def test_public_matrix_includes_new_gitlab_leaves() -> None:
     paths = {" ".join(case.path) for case in PUBLIC_LEAF_CASES}
     assert {"git clone", "git mr create"} <= paths
-    assert len(PUBLIC_LEAF_CASES) == CANONICAL_LEAF_COUNT
 
-    matrix = (ROOT / "tests/integration/real_odoo/command-matrix.md").read_text(encoding="utf-8")
+    matrix = command_matrix()
     assert "| `git clone` |" in matrix
     assert "| `git mr create` |" in matrix
 

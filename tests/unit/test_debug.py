@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Mapping
@@ -156,9 +157,58 @@ def test_dap_request_timeout() -> None:
     dap.close()
 
 
+def _send_rpc(socket_path: Path, raw: Mapping[str, JsonValue]) -> JsonValue:
+    deadline = time.monotonic() + 2
+    while True:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(2)
+            try:
+                client.connect(str(socket_path))
+            except (FileNotFoundError, ConnectionRefusedError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+                continue
+            client.sendall(json.dumps(raw).encode() + b"\n")
+            return cast("JsonValue", json.loads(client.recv(1024).decode()))
+
+
+def test_rpc_shutdown_waits_for_stop_reply() -> None:
+    stop = threading.Event()
+    exited = threading.Event()
+
+    def handler(_message: Mapping[str, JsonValue], _cancel: threading.Event) -> JsonValue:
+        stop.set()
+        # Hold the reply across the listener's accept timeout. A premature return
+        # would let the daemon exit before this worker can send the response.
+        return {"early_exit": exited.wait(timeout=0.5)}
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        socket_path = Path(directory) / "session.sock"
+
+        def serve() -> None:
+            serve_rpc(socket_path, handler, stop)
+            exited.set()
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            body = _send_rpc(socket_path, {"protocol": 1, "method": "stop", "params": {}})
+            assert isinstance(body, dict)
+            assert body["result"] == {"early_exit": False}
+        finally:
+            stop.set()
+            thread.join(timeout=2)
+        assert exited.is_set()
+
+
 def test_rpc_version_mismatch_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    root = Path("/tmp/odcli-debug-rpc")
-    root.mkdir(mode=0o700, exist_ok=True)
+    # Keep the Unix socket path short even when pytest's temp root is long.
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        _check_rpc_version_mismatch(monkeypatch, Path(directory))
+
+
+def _check_rpc_version_mismatch(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     monkeypatch.setattr(
         "odoo_instance_sdk.internal.debug.session.get_data_root",
         lambda *, ensure_exists=False: root,
@@ -174,18 +224,17 @@ def test_rpc_version_mismatch_changes_nothing(monkeypatch: pytest.MonkeyPatch) -
     stop = threading.Event()
     thread = threading.Thread(target=serve_rpc, args=(socket_path, handler, stop), daemon=True)
     thread.start()
-    deadline = time.monotonic() + 2
-    while not socket_path.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
     raw: dict[str, JsonValue] = {"protocol": 99, "id": "1", "method": "context", "params": {}}
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.connect(str(socket_path))
-        client.sendall(json.dumps(raw).encode() + b"\n")
-        body = json.loads(client.recv(1024).decode())
-    assert body["error"]["code"] == "protocol-mismatch"
-    assert seen == []
-    stop.set()
-    thread.join(timeout=2)
+    try:
+        body = _send_rpc(socket_path, raw)
+        assert isinstance(body, dict)
+        error = body["error"]
+        assert isinstance(error, dict)
+        assert error["code"] == "protocol-mismatch"
+        assert seen == []
+    finally:
+        stop.set()
+        thread.join(timeout=2)
     response = dispatch_message(raw, lambda _message, _cancel: {"unused": True})
     assert response["ok"] is False
 
