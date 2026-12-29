@@ -363,6 +363,18 @@ _PUBLIC_LEAF_DATA: tuple[PublicLeafCase, ...] = (
         e2e_rationale="public `--hash-lock`/digest sync, `--require-hashes`, and idempotency",
     ),
     PublicLeafCase(
+        ("env", "recover"),
+        ("env", "recover", "env-1", "--expected-commit", "a" * 40),
+        classification="mutating-or-spawning",
+        requires_dry_run=True,
+        sdk_primitive="EnvironmentResource.recover_command",
+        e2e_disposition="not-applicable",
+        e2e_rationale=(
+            "requires a retained failed caller-owned Odoo 13 COPY, unlike the disposable Odoo 19 suite; "
+            "covered by recorded-executor recovery tests and the UNI-114 source-backed recovery evidence"
+        ),
+    ),
+    PublicLeafCase(
         ("remote", "ls"),
         ("remote", "ls"),
         classification="bounded-read-only",
@@ -868,6 +880,15 @@ _PUBLIC_LEAF_DATA: tuple[PublicLeafCase, ...] = (
         sdk_primitive="GitResource.check_command",
         e2e_disposition="not-applicable",
         e2e_rationale="upstream Git policy inspection is covered by unit contracts",
+    ),
+    PublicLeafCase(
+        ("git", "rename-branch"),
+        ("git", "rename-branch", "ICODE-91", "--dry-run"),
+        classification="mutating-or-spawning",
+        requires_dry_run=True,
+        sdk_primitive="GitResource.rename_branch_command",
+        e2e_disposition="not-applicable",
+        e2e_rationale="isolated numbered Git rename is verified by the independent GRB walkthrough, outside the Odoo lifecycle matrix",
     ),
     PublicLeafCase(
         ("git", "absorb"),
@@ -1457,6 +1478,19 @@ def _patch_leaf_external(  # noqa: C901
         raise RuntimeError("isolated external operation failed")
 
     path = case.path
+    if path == ("env", "recover"):
+        client = MagicMock()
+        client.environments.recover_command.return_value = _matrix_command(
+            {"state": "ready", "neutralized": True},
+            error=RuntimeError("isolated external operation failed") if failing else None,
+        )
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.env.recovery.OdooClient", lambda **_kwargs: client
+        )
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.env.recovery.resolve_project_path", lambda _ctx: tmp_path
+        )
+        return
     if path == ("init",):
         return
     if path == ("prepare-venv",):
@@ -1623,7 +1657,7 @@ def _patch_leaf_external(  # noqa: C901
         return
 
     if path[:2] == ("env", "create"):
-        from odoo_instance_sdk.commands.env.checkout import _TicketAllocation
+        from odoo_instance_sdk.internal.ticket_branch_allocation import TicketAllocation
 
         ticket = path[2] if len(path) > 2 else "PROJ-123"
         plan = _matrix_checkout_plan()
@@ -1632,7 +1666,7 @@ def _patch_leaf_external(  # noqa: C901
             private_projection=plan,
             error=RuntimeError("isolated external operation failed") if failing else None,
         )
-        allocation = _TicketAllocation(
+        allocation = TicketAllocation(
             ticket=ticket,
             branch=ticket,
             repo_root=tmp_path,
@@ -1645,7 +1679,7 @@ def _patch_leaf_external(  # noqa: C901
 
         def build_ticket_checkout(
             *_args: object, **_kwargs: object
-        ) -> tuple[Command[Any], _TicketAllocation]:
+        ) -> tuple[Command[Any], TicketAllocation]:
             if failing:
                 raise RuntimeError("isolated external operation failed")
             return checkout_command, allocation
@@ -1977,6 +2011,7 @@ def _patch_leaf_external(  # noqa: C901
             resource.sync_command.side_effect = fail_operation
             resource.generic_sync_command.side_effect = fail_operation
             resource.merge_request_command.side_effect = fail_operation
+            resource.rename_branch_command.side_effect = fail_operation
         else:
             resource.commit_command.return_value = _matrix_command(
                 _command_result(0, {"result": {"status": "committed"}})
@@ -1986,6 +2021,13 @@ def _patch_leaf_external(  # noqa: C901
             )
             resource.clone_command.return_value = _matrix_command(
                 _command_result(0, {"result": {"status": "cloned"}})
+            )
+            resource.rename_branch_command.return_value = _matrix_command(
+                __import__(
+                    "odoo_instance_sdk.models", fromlist=["GitBranchRenameResult"]
+                ).GitBranchRenameResult(
+                    previous_branch="feature", selected_branch="ICODE-91", renamed=True
+                )
             )
         resource.check_command.return_value = _matrix_command(
             __import__("odoo_instance_sdk.models", fromlist=["GitCheckResult"]).GitCheckResult(

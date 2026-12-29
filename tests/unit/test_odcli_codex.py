@@ -16,7 +16,7 @@ from odoo_instance_sdk.cli import cli
 from odoo_instance_sdk.codex_integration import INSTALL_HINT
 from odoo_instance_sdk.commands.translations import TranslationExportResult
 from odoo_instance_sdk.exceptions import ConfigError
-from odoo_instance_sdk.execution import ActionStep, ProcessStep, action_command
+from odoo_instance_sdk.execution import ActionStep, ProcessStep, action_sequence_command
 from odoo_instance_sdk.internal.executables import OptionalExecutable
 from odoo_instance_sdk.resources.git import GitResource
 from tests.unit.test_cli_git import _context
@@ -90,7 +90,7 @@ def _export_command(path: Path) -> object:
             bytes_written=4,
         )
     ]
-    return action_command(
+    return action_sequence_command(
         (
             ActionStep(
                 step_id="translations.export",

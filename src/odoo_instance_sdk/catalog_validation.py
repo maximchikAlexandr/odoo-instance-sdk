@@ -26,7 +26,12 @@ class CatalogValidation(msgspec.Struct, frozen=True, kw_only=True):
 
 def catalog_validation_command(path: Path) -> Command[CatalogValidation]:
     """Capture ``msgfmt --check`` for one file, or a skipped action when it is absent."""
-    from odoo_instance_sdk.execution import ActionStep, Command, ExecutionPlan, action_command
+    from odoo_instance_sdk.execution import (
+        ActionStep,
+        Command,
+        ExecutionPlan,
+        action_sequence_command,
+    )
     from odoo_instance_sdk.internal.proc import PreparedStep, ProcessResult, SubprocessExecutor
 
     tool = resolve_optional_executable("msgfmt")
@@ -36,7 +41,7 @@ def catalog_validation_command(path: Path) -> Command[CatalogValidation]:
         def result() -> CatalogValidation:
             return skipped
 
-        return action_command(
+        return action_sequence_command(
             (
                 ActionStep(
                     step_id="translations.msgfmt.absent",

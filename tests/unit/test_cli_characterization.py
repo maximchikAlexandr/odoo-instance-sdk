@@ -510,6 +510,8 @@ PUBLIC_METHOD_EXPECTATIONS = (
             "open_pgadmin_phase_command",
             "plan_checkout",
             "record_use",
+            "recover",
+            "recover_command",
             "refresh_database",
             "refresh_database_command",
             "remove",

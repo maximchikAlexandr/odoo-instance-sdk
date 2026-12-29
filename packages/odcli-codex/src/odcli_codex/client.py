@@ -23,7 +23,7 @@ from odcli_codex.po_catalog import (
 )
 from odoo_instance_sdk.catalog_validation import CatalogValidation, catalog_validation_command
 from odoo_instance_sdk.client import OdooClient
-from odoo_instance_sdk.execution import ActionStep, Command, JsonValue, action_command
+from odoo_instance_sdk.execution import ActionStep, Command, JsonValue, action_sequence_command
 from odoo_instance_sdk.resources.git import GitResource
 
 Complete = Callable[[str, str], str]
@@ -137,7 +137,7 @@ class TranslationWorkflow:
         def result() -> FillResult:
             return holder["result"]
 
-        return action_command(
+        return action_sequence_command(
             (
                 ActionStep(
                     step_id="codex.translations",
@@ -221,7 +221,7 @@ class GitMessageWorkflow:
         def result() -> CommitDescription:
             return holder["result"]
 
-        return action_command(
+        return action_sequence_command(
             (
                 ActionStep(
                     step_id="codex.git-message",

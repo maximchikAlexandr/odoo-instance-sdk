@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from odoo_instance_sdk.resources.environment.checkout import _CheckoutMixin
 from odoo_instance_sdk.resources.environment.cleanup import _CleanupMixin
 from odoo_instance_sdk.resources.environment.pgadmin import _PgadminMixin
+from odoo_instance_sdk.resources.environment.recovery import _RecoveryMixin
 from odoo_instance_sdk.resources.environment.settings import _SettingsMixin
 
 if TYPE_CHECKING:
@@ -13,7 +14,9 @@ if TYPE_CHECKING:
 
 
 @dataclass(slots=True, kw_only=True)
-class EnvironmentResource(_CheckoutMixin, _SettingsMixin, _CleanupMixin, _PgadminMixin):
+class EnvironmentResource(
+    _CheckoutMixin, _SettingsMixin, _CleanupMixin, _PgadminMixin, _RecoveryMixin
+):
     _client: OdooClient
 
 

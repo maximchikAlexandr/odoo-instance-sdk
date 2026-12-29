@@ -275,8 +275,13 @@ Catalogue lists are project-scoped by default. Use `--all-projects` when a
 global result is intended, for example `odcli backup ls --all-projects` or
 `odcli resource ls --all-projects`; Rich tables format byte values for
 people while JSON/TOON retain exact integer bytes. Project HTTP endpoints use
-the same precedence everywhere: explicit override, `preferred_http_port`, the
-effective `odoo.conf`, then the default port.
+the same precedence everywhere: explicit override, `preferred_http_port`,
+OdCLI's persisted `assigned_http_port`, the effective `odoo.conf`, then port
+8069. A real main-project run reuses a free automatic assignment or selects a
+replacement when it is occupied; an occupied `preferred_http_port` fails
+without changing the pin. Preview does not persist an assignment. Older SDK
+versions with strict manifest parsing may require removing `assigned_http_port`
+before rollback.
 
 ## Common workflows
 
@@ -406,6 +411,16 @@ and the error names `--force-connections`; `odcli stop` remains the
 non-terminating alternative.
 
 ### Prepare a project database
+
+COPY provenance accepts a pinned commit SHA or `origin/<backup-branch>` when
+local Git evidence places the selected commit and backup branch tip on one
+linear ancestry chain. The fetched `origin` branch takes precedence over a
+stale local branch. A planning HEAD containing only `openspec/` changes from
+the common branch ancestor is also accepted after the remote branch advances.
+Missing refs, unrelated histories, diverged runtime changes, and different
+named branches remain mismatches. Adoption checks the adopted checkout's Git
+repository, preserves the explicit base and resolved SHA, and never moves refs.
+Branch provenance establishes lineage, not the exact commit of a backup snapshot.
 
 Database refresh can use a pinned remote test instance while keeping its
 master password outside the manifest. This complete example refreshes backups
@@ -658,6 +673,7 @@ odcli git commit "describe the staged change" --ticket PROJ-123 --dry-run
 multica workspace member list --output json  # copy the person's user_id as MEMBER_USER_ID
 odcli git commit "describe the staged change" --member-id MEMBER_USER_ID --tag IMP --dry-run
 odcli git check --base main --format json
+odcli git rename-branch ICODE-91 --dry-run
 odcli git absorb --dry-run
 odcli git sync --base main --push --dry-run
 ```
@@ -732,7 +748,13 @@ interactive rather than finite plan documents.
 
 `run -d` / `--detach` launches Odoo in the background through the same
 inspect-then-run boundary, then returns once the process is alive with its
-pid, endpoint, and log path. One shared resolver chooses the effective
+pid, endpoint, log path, and bounded HTTP-port provenance. The additive
+`DetachedLaunchResult` fields are `http_port` (the selected integer endpoint),
+`http_port_selection` (`null` or `explicit`, `automatic_reused`,
+`automatic_fallback`), and `http_port_fallback_reason` (`null`, `occupied`, or
+`unavailable`). `occupied` means the configured endpoint is listening;
+`unavailable` means it is reserved or otherwise unavailable. A foreground
+Rich run prints a notice when automatic selection falls back. One shared resolver chooses the effective
 logfile: an explicit non-empty `logfile` in effective `odoo.conf` wins;
 otherwise `odoo.log` next to the effective config is created before spawn and
 passed to Odoo through `--logfile` without editing the user's config. New
@@ -827,6 +849,7 @@ sentence; use the entry's `--help` for exact options.
 - `odcli env create` — Plan or create an isolated Ticket worktree and environment (`env checkout` is the retained spelling).
 - `odcli env ls` — List registered environments, active-only unless `--all` is requested.
 - `odcli env path` — Print one active environment's absolute worktree path.
+- `odcli env recover` — Finish a restored caller-owned COPY in place without DROP or Odoo startup.
 - `odcli env rm` — Remove a registered environment and its owned artifacts safely.
 - `odcli env sync` — Rebuild or synchronize an environment's Python dependencies.
 - `odcli stop` — Stop the selected project- or environment-owned proven runtime.
@@ -854,6 +877,7 @@ sentence; use the entry's `--help` for exact options.
 - `odcli module context` — Show repository, Git, dependency, and installed-module context.
 - `odcli git commit` — Create one staged Odoo commit with a checked message.
 - `odcli git check` — Validate Odoo commit history and branch safety.
+- `odcli git rename-branch` — Rename the selected project/environment's current local branch to the next free ticket name; idempotent when already matching, collision-safe, and local-only. Supports `--dry-run`; invoke as `odcli git rename-branch TICKET`.
 - `odcli git absorb` — Absorb staged hunks with optional `git-absorb`.
 - `odcli git clone` — Clone or safely retry an authenticated GitLab repository.
 - `odcli git sync` — Fetch, rebase, validate, and optionally publish a branch.
