@@ -144,6 +144,34 @@ Git revision, path, port, database/provenance fact, or other captured
 precondition raises a typed stale-plan error before the first mutation; the
 command is not replanned or replaced.
 
+## Inspection and test profiling
+
+The bounded inspector is available directly on the instance. It returns typed
+identity/metadata models and never exposes arbitrary record fields. Inspection
+is limited to one model, field, or XML ID and bounded metadata; it does not
+return record values, execute SQL, write data, or traverse relations. SDK
+profiling is opt-in through `OdooTestSpec.profile`; `OdooTestResult.profile` is
+`None` when profiling was not requested.
+
+```python
+from odoo_instance_sdk import OdooClient, OdooClientConfig, OdooTestSpec
+from odoo_instance_sdk.resources.testing import run_odoo_tests_command
+
+client = OdooClient(config=OdooClientConfig(executable="odoo-bin"))
+instance = client.instance.from_config("./odoo.conf")
+
+model = instance.inspector.model("res.partner")
+field = instance.inspector.field("res.partner", "email")
+reference = instance.inspector.ref("base.user_admin")
+
+spec = OdooTestSpec(modules=("sale",), test_tags="/sale", profile=True)
+result, diagnostic = run_odoo_tests_command(instance, spec).run()
+if diagnostic is not None:
+    print(f"Test runner diagnostic: {diagnostic}")
+if result.profile is not None:
+    print(result.profile.total_duration, result.profile.total_query_count)
+```
+
 `ActionStep` is used for honest in-process effects such as locks, catalog
 updates, filesystem changes, signals, and compensation. It is not disguised
 shell text. `ProcessStep` is used for captured children and includes the
@@ -473,7 +501,7 @@ Both are bounded read-only leaves (the CLI `odcli ps` spelling uses
 `instance.run_detached_command()` captures one detached Odoo launch plan and
 returns a `Command[DetachedLaunchResult]`. The preview is redacted and never
 spawns; `.run()` launches Odoo in the background and returns once it is alive
-with its pid, endpoint, and log path:
+with its pid, endpoint, log path, and bounded HTTP-port provenance:
 
 ```python
 from odoo_instance_sdk import OdooClient, OdooClientConfig
@@ -483,9 +511,17 @@ instance = client.instance.from_config("./odoo.conf")
 
 command = instance.run_detached_command(args=("--dev=reload",))
 print(command.plan)  # redacted detached argv
-result = command.run()  # DetachedLaunchResult: pid, endpoint, log_path
-print(result.pid, result.endpoint, result.log_path)
+result = command.run()  # DetachedLaunchResult
+print(result.pid, result.http_endpoint, result.log_path, result.http_port)
 ```
+
+`http_port` is the selected integer endpoint. `http_port_selection` is `null`
+for environment-owned runs, or one of `explicit`, `automatic_reused`, and
+`automatic_fallback` for main-project runs. `http_port_fallback_reason` is
+`null`, `occupied` (the configured endpoint is listening), or `unavailable`
+(the endpoint is reserved or otherwise unavailable). These fields contain no
+host paths or secrets. A foreground Rich run also prints a notice when it
+falls back to another port.
 
 `instance.run_detached()` is the convenience sibling that delegates once to
 `run_detached_command()` and runs it. The CLI spelling is `odcli run -d`.

@@ -141,6 +141,18 @@ resolution. Eligible bounded machine-readable leaves also support typed
 schema comes from that leaf's typed result, and Rich output is never
 field-filtered. TOON is the compact structured form.
 
+For a resolved command that supports bounded JSON or TOON output, ordinary
+usage errors such as an invalid number, range, or `--fields` path, and a missing
+required argument, return one sanitized `usage_error` document with exit code
+`2`. Unknown commands and formats, plus raw-streaming commands, retain Click's
+native error output. Expected invalid-source and filesystem-access failures
+are reported without tracebacks or secret values. `env show` resolves its
+selector from the local catalogue before collecting metrics and samples only
+the selected project. Metadata commands such as `odcli --help` and
+`odcli --version` defer operation-only imports. Use `-h` or `--help` at the
+root, group, and leaf levels; executable help includes examples and constraints
+for `init`, `env create`, `db restore`, `run`, `exec`, and `test`.
+
 To enter a registered environment worktree, use ordinary shell command substitution: `cd "$(odcli env path <environment>)"`.
 
 All bounded mutating or process-backed leaves support the same inspect-first
@@ -275,8 +287,13 @@ Catalogue lists are project-scoped by default. Use `--all-projects` when a
 global result is intended, for example `odcli backup ls --all-projects` or
 `odcli resource ls --all-projects`; Rich tables format byte values for
 people while JSON/TOON retain exact integer bytes. Project HTTP endpoints use
-the same precedence everywhere: explicit override, `preferred_http_port`, the
-effective `odoo.conf`, then the default port.
+the same precedence everywhere: explicit override, `preferred_http_port`,
+OdCLI's persisted `assigned_http_port`, the effective `odoo.conf`, then port
+8069. A real main-project run reuses a free automatic assignment or selects a
+replacement when it is occupied; an occupied `preferred_http_port` fails
+without changing the pin. Preview does not persist an assignment. Older SDK
+versions with strict manifest parsing may require removing `assigned_http_port`
+before rollback.
 
 ## Common workflows
 
@@ -284,6 +301,10 @@ effective `odoo.conf`, then the default port.
 
 ```bash
 odcli test --changed
+odcli inspect model res.partner --format toon
+odcli inspect field res.partner email --format json
+odcli inspect ref base.user_admin --format toon
+odcli test sale --profile
 odcli module ls
 odcli module update sale
 odcli module test sale
@@ -299,6 +320,19 @@ update fails behind a long startup log, `module update` prioritizes a valid
 nonce-framed `user_error` or `finalization_error` payload and otherwise falls
 back to a bounded redacted tail of `stderr`, not the first characters. Rich,
 JSON, and TOON return the same stable error code and safe details.
+
+Inspection resolves the selected environment or initialized project using the
+same root context rules as other commands; an explicit root `--env` keeps
+precedence. The three `inspect` leaves use the configured headless Odoo shell
+and roll back their transaction, so no Odoo HTTP server is required. A valid
+missing model, field, or XML ID returns `exists: false` with null discovered
+metadata. Inspection exposes bounded model/field metadata and XML-ID identity
+only; it does not dump record values, write data, run SQL, or traverse relations.
+
+Test profiling is opt-in and uses the native per-test duration and SQL-query
+statistics from the same Odoo 19 test-runner result. Entries sort by duration
+descending, then test ID. Without `--profile`, the ordinary test result is
+unchanged. Profiling adds no history, thresholds, or custom profiler.
 
 ### PostgreSQL trust and lifecycle
 
@@ -668,6 +702,7 @@ odcli git commit "describe the staged change" --ticket PROJ-123 --dry-run
 multica workspace member list --output json  # copy the person's user_id as MEMBER_USER_ID
 odcli git commit "describe the staged change" --member-id MEMBER_USER_ID --tag IMP --dry-run
 odcli git check --base main --format json
+odcli git rename-branch ICODE-91 --dry-run
 odcli git absorb --dry-run
 odcli git sync --base main --push --dry-run
 ```
@@ -736,13 +771,19 @@ odcli --env feature/customer-credit shell --dry-run --format toon -- --dev
 respective machine-readable forms. Supplying either output format without
 `--dry-run` is rejected by Click with exit `2` before SDK resolution or process
 launch. `logs
---follow`, the monitor server, and normal interactive shell/run streams are
+--follow`, `monitor start`, and normal interactive shell/run streams are
 documented native transports because they are intentionally unbounded or
 interactive rather than finite plan documents.
 
 `run -d` / `--detach` launches Odoo in the background through the same
 inspect-then-run boundary, then returns once the process is alive with its
-pid, endpoint, and log path. One shared resolver chooses the effective
+pid, endpoint, log path, and bounded HTTP-port provenance. The additive
+`DetachedLaunchResult` fields are `http_port` (the selected integer endpoint),
+`http_port_selection` (`null` or `explicit`, `automatic_reused`,
+`automatic_fallback`), and `http_port_fallback_reason` (`null`, `occupied`, or
+`unavailable`). `occupied` means the configured endpoint is listening;
+`unavailable` means it is reserved or otherwise unavailable. A foreground
+Rich run prints a notice when automatic selection falls back. One shared resolver chooses the effective
 logfile: an explicit non-empty `logfile` in effective `odoo.conf` wins;
 otherwise `odoo.log` next to the effective config is created before spawn and
 passed to Odoo through `--logfile` without editing the user's config. New
@@ -764,8 +805,16 @@ the tokens after it are preserved in order and repeated values are allowed.
 The SDK rejects managed runtime overrides before capture, including config and
 database/credential, addons/upgrade/data-path, HTTP/gevent/longpolling bind or
 port, and logfile option families. Dry-run captures and redacts the same argv
-without recording use or starting Odoo; normal `run` forwards native stdin,
-stdout, and stderr and returns Odoo's exit code.
+without recording use or starting Odoo. On Unix, catalogue-owned `run` and
+`run --detach` register a foreground child of OdCLI's private Supervisor.
+`run --detach` returns after that process is alive; HTTP readiness stays a
+separate check. Foreground Ctrl-C stops log follow, exits 130, and leaves Odoo
+running. `odcli stop` stops only that saved program, and a repeated stop is
+success. A machine reboot does not start the daemon or any program again.
+Managed run, stop, and monitor are unsupported on Windows. `odcli monitor`
+starts a separate program; `monitor stop`, `restart`, `status`, and `logs`
+talk to Supervisor even when the HTTP API is down, and stopping one does not
+stop the other.
 
 ### Bug reports and self-upgrade
 
@@ -824,6 +873,8 @@ sentence; use the entry's `--help` for exact options.
 - `odcli remove` — Forget or ownership-safely purge one project by its canonical lifecycle command.
 - `odcli rm` — Short alias for the same project forget/purge operation.
 - `odcli prepare-venv` — Create or refresh the primary project virtual environment.
+- `odcli scaffold` — Create an Odoo addon through the native scaffold renderer.
+- `odcli config path` — Print the user configuration file path.
 - `odcli doctor` — Diagnose the resolved project, runtime, and PostgreSQL setup.
 - `odcli remote ls` — List named remote sources without contacting them.
 - `odcli remote add` — Add one named remote source without accepting credentials.
@@ -837,6 +888,7 @@ sentence; use the entry's `--help` for exact options.
 - `odcli env create` — Plan or create an isolated Ticket worktree and environment (`env checkout` is the retained spelling).
 - `odcli env ls` — List registered environments, active-only unless `--all` is requested.
 - `odcli env path` — Print one active environment's absolute worktree path.
+- `odcli env recover` — Finish a restored caller-owned COPY in place without DROP or Odoo startup.
 - `odcli env rm` — Remove a registered environment and its owned artifacts safely.
 - `odcli env sync` — Rebuild or synchronize an environment's Python dependencies.
 - `odcli stop` — Stop the selected project- or environment-owned proven runtime.
@@ -860,6 +912,10 @@ sentence; use the entry's `--help` for exact options.
 - `odcli eval` — Evaluate one Python expression through the Odoo shell boundary.
 - `odcli exec` — Execute a Python script through the Odoo shell boundary.
 - `odcli test` — Select and run Odoo tests, including changed-add-on selection.
+- `odcli test --profile` — Include native Odoo test duration and SQL-query counts.
+- `odcli inspect model` — Read one model's bounded registry metadata with rollback.
+- `odcli inspect field` — Read one field's bounded metadata without record values.
+- `odcli inspect ref` — Resolve one XML ID to bounded display metadata with rollback.
 - `odcli module ls` — Discover installable modules visible to the environment.
 - `odcli module info` — Show one safely discovered module and manifest metadata.
 - `odcli module where` — Show the resolved absolute path for one module.
@@ -870,6 +926,7 @@ sentence; use the entry's `--help` for exact options.
 - `odcli module context` — Show repository, Git, dependency, and installed-module context.
 - `odcli git commit` — Create one staged Odoo commit with a checked message.
 - `odcli git check` — Validate Odoo commit history and branch safety.
+- `odcli git rename-branch` — Rename the selected project/environment's current local branch to the next free ticket name; idempotent when already matching, collision-safe, and local-only. Supports `--dry-run`; invoke as `odcli git rename-branch TICKET`.
 - `odcli git absorb` — Absorb staged hunks with optional `git-absorb`.
 - `odcli git clone` — Clone or safely retry an authenticated GitLab repository.
 - `odcli git sync` — Fetch, rebase, validate, and optionally publish a branch.
@@ -894,7 +951,11 @@ sentence; use the entry's `--help` for exact options.
 - `odcli publish` — Publish a ready project or environment through the owned Caddy route.
 - `odcli unpublish` — Remove an owned Caddy publication idempotently.
 - `odcli ps` — Show process and resource inventory from one monitor snapshot.
-- `odcli monitor` — Serve local environment snapshots in headless or dashboard mode.
+- `odcli monitor start` — Start the observability monitor in headless or dashboard mode.
+- `odcli monitor stop` — Stop the supervised monitor without stopping Odoo.
+- `odcli monitor restart` — Restart the supervised monitor without rereading its command.
+- `odcli monitor status` — Show Supervisor status for the monitor.
+- `odcli monitor logs` — Show the captured monitor log.
 - `odcli update` — Self-upgrade an OdCLI uv-tool install.
 <!-- cli-command-inventory:end -->
 
@@ -917,6 +978,49 @@ _ODCLI_COMPLETE=bash_source odcli
 _ODCLI_COMPLETE=fish_source odcli
 ```
 
+### Scaffold an addon
+
+`odcli scaffold` composes a known Odoo 19 addon and lets the configured `odoo-bin scaffold --template` renderer write it. The destination defaults to the current directory. Baseline files are `__manifest__.py`, `__init__.py`, `models`, `security`, and `views`. Optional bundles are `wizard`, `controllers`, `data`, `demo`, `report`, `tests`, and `static/description`.
+
+User defaults live in the file printed by `odcli config path` (`~/.odcli/config/config.toml`, or under `ODCLI_USER_ROOT`). A missing file means built-in defaults. The same `[scaffold]` table in `.odcli/project.toml` overrides the user file, and command flags override both. Manifest keys are shallow overrides. `include`, `exclude`, and `omit_manifest` apply at each layer, and a higher layer can reverse an earlier optional component. `name`, `author`, and `license` cannot be omitted. `author` must be set in user config, project config, or `--manifest`. `data` and `demo` follow the selected files.
+
+```toml
+[scaffold]
+include = ["wizard", "tests"]
+exclude = ["demo"]
+
+[scaffold.manifest]
+author = "My Company"
+license = "LGPL-3"
+depends = ["base"]
+```
+
+```bash
+odcli config path
+odcli scaffold sale_extension --dry-run
+odcli scaffold sale_extension ./addons --with wizard --without demo \
+  --manifest summary="Sale workflow extensions" \
+  --manifest 'depends=["base", "sale"]'
+```
+
+```python
+from pathlib import Path
+
+from odoo_instance_sdk import OdooClient, OdooClientConfig
+from odoo_instance_sdk.project import ProjectConfig
+
+client = OdooClient(config=OdooClientConfig(executable="odoo-bin"))
+command = client.scaffolds.create_command(
+    project=ProjectConfig.load("."),
+    module_name="sale_extension",
+    destination=Path("addons"),
+    include=("wizard",),
+    manifest={"summary": "Sale workflow extensions", "depends": ["base", "sale"]},
+)
+print(command.plan)
+result = command.run()
+```
+
 ## Python SDK
 
 The public SDK mirrors the same resources without going through Click. Start
@@ -933,6 +1037,9 @@ instance = client.instance.from_config("./odoo.conf")
 for database in instance.databases.list():
     print(database.name, database.backup)
 ```
+
+For typed Python inspection and native test-profile examples, see
+[Inspection and test profiling](docs/python-sdk.md#inspection-and-test-profiling).
 
 Native runtime arguments are available through the same SDK instance. Pass a
 tuple (or another sequence) to freeze the exact argv in the captured command;

@@ -455,24 +455,18 @@ def _runtime_endpoint(runtime: OdooInstance) -> str:
 
 
 def _probe_runtime_health(endpoint: str) -> None:
+    from odoo_instance_sdk.internal.health import probe_health
     from odoo_instance_sdk.internal.transport import TransportError
     from odoo_instance_sdk.internal.transport.factory import open_odoo_http_client
 
     try:
         with open_odoo_http_client(endpoint, timeout=2.0) as http:
-            response = http.get(f"{endpoint}/web/health?db_server_status=true")
-        _require_healthy_response(response.status_code)
-        payload = response.json()
+            healthy = probe_health(http, endpoint)
     except PublicationError:
         raise
     except (TransportError, TypeError, ValueError, OSError) as exc:
         raise PublicationError("runtime health probe failed") from exc
-    if not isinstance(payload, dict) or payload.get("status") != "pass":
-        raise PublicationError("runtime health probe failed")
-
-
-def _require_healthy_response(status_code: int) -> None:
-    if status_code != 200:
+    if not healthy:
         raise PublicationError("runtime health probe failed")
 
 

@@ -84,6 +84,21 @@ Secrets и runtime artifacts MUST NOT записываться в repository. Ru
 - **WHEN** `test_instance.database` is absent and the database list is unavailable
 - **THEN** the operation fails before download with `remote_database_list_unavailable`
 
+### Requirement: Optional Odoo logging section
+`ProjectConfig` SHALL accept an optional `[logging.odoo]` table and SHALL omit it when it is absent. The table SHALL accept `structured` as a boolean, `level` as a nonblank log level, and `handlers` as a list of nonblank `logger:LEVEL` entries. Invalid types or blank entries SHALL fail manifest load. Writing a config with no logging intent SHALL NOT add the table. Secrets SHALL NOT be accepted in this table.
+
+#### Scenario: Missing section preserves the manifest
+- **WHEN** a manifest has no `[logging.odoo]` table and is loaded and written
+- **THEN** the written manifest still has no `[logging.odoo]` table
+
+#### Scenario: Structured settings round-trip
+- **WHEN** a manifest sets `structured = true`, `level = "info"`, and one handler entry
+- **THEN** the loaded config preserves those values and the written table contains them
+
+#### Scenario: Invalid logging section
+- **WHEN** `structured` is not a boolean or a handler entry is blank
+- **THEN** manifest load fails and the file is unchanged
+
 ### Requirement: Interactive init wizard
 
 `odcli init` в TTY MUST prompts только для unresolved required values и необходимых подтверждений. Fully specified values MUST NOT trigger value prompts. Одобрение Compose-образа запрашивается отдельно, если digest ещё не одобрен и отсутствует `--yes`.
@@ -834,3 +849,38 @@ OdCLI SHALL treat `<ODCLI_USER_ROOT>/.env` (default `~/.odcli/.env`) as the sing
 #### Scenario: Purpose-limited user secret
 - **WHEN** the user dotenv contains `ODCLI_ADMIN_PASSWORD`, a mapped legacy GitLab token, and unrelated values
 - **THEN** only the named resolver receives the selected secret and Git, PostgreSQL, Docker, package, editor, browser, generic, and unrelated Odoo children receive none of those user values
+
+### Requirement: Project configuration distinguishes assigned and preferred HTTP ports
+
+`ProjectConfig` SHALL round-trip an optional `assigned_http_port` as OdCLI-managed, non-secret main-project state distinct from the operator-controlled `preferred_http_port`. The effective main-project port SHALL resolve in the order `preferred_http_port`, `assigned_http_port`, configured Odoo HTTP port, then `8069`. Manifest updates SHALL use the existing project lock and atomic writer. When an owned generated Odoo configuration exists, a changed automatic assignment SHALL be reflected there before the run command is constructed. OdCLI SHALL NOT edit an external/source Odoo configuration.
+
+#### Scenario: Legacy project has no assignment
+
+- **WHEN** a project manifest does not contain `assigned_http_port`
+- **THEN** it loads successfully and resolves its configured HTTP port or `8069` when no explicit preference exists
+
+#### Scenario: Automatic assignment round-trips
+
+- **WHEN** OdCLI assigns a main-project HTTP port automatically
+- **THEN** the exact value is persisted as `assigned_http_port` and survives a manifest load/write round trip without changing `preferred_http_port`
+
+#### Scenario: Explicit preference wins
+
+- **WHEN** both `preferred_http_port` and `assigned_http_port` are present
+- **THEN** main-project configuration resolves the preferred port and retains the assigned value only as inactive automatic state
+
+#### Scenario: Owned generated config follows assignment
+
+- **WHEN** an automatic assignment changes for a project with an owned generated Odoo configuration
+- **THEN** the manifest and generated configuration contain the selected port before runtime command capture
+- **AND** a later generated-config repair preserves that same effective port
+
+#### Scenario: Source config remains immutable
+
+- **WHEN** an external-mode project selects an automatic port from a source Odoo configuration
+- **THEN** OdCLI persists the assignment only in the project manifest and leaves the source configuration byte-for-byte unchanged
+
+#### Scenario: Preview is mutation-free
+
+- **WHEN** a main-project run is previewed while its automatic/default port is occupied
+- **THEN** no assignment, manifest, generated configuration, runtime record, or process is written

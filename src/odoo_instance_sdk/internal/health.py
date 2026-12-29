@@ -19,12 +19,21 @@ from odoo_instance_sdk.models import ModuleJsonValue, ReadinessResult
 
 
 def _readiness_status(
-    data: dict[str, ModuleJsonValue], *, version_info: bool, database_manager: bool
+    data: dict[str, ModuleJsonValue],
+    *,
+    version_info: bool,
+    database_manager: bool,
+    legacy: bool = False,
 ) -> str | None:
     if database_manager:
         return "pass" if isinstance(data.get("result"), list) else None
     if version_info:
         result = data.get("result")
+        if legacy and (
+            not isinstance(result, dict)
+            or str(result.get("server_version", "")).split(".")[0] != "13"
+        ):
+            return None
         return "pass" if isinstance(result, dict) and result.get("server_version") else None
     status = data.get("status")
     return status if isinstance(status, str) else None
@@ -41,6 +50,22 @@ def _request_readiness(
     if version_info:
         return http.post(url, json={})
     return http.get(url)
+
+
+def probe_health(http: HttpClient, base_url: str) -> bool:
+    """One health observation, including the Odoo 13 missing-route fallback."""
+    response = http.get(f"{base_url.rstrip('/')}/web/health?db_server_status=true")
+    legacy = response.status_code == HTTPStatus.NOT_FOUND
+    if legacy:
+        response = http.post(f"{base_url.rstrip('/')}/web/webclient/version_info", json={})
+    if response.status_code != HTTPStatus.OK:
+        return False
+    payload = response.json()
+    return (
+        isinstance(payload, dict)
+        and _readiness_status(payload, version_info=legacy, database_manager=False, legacy=legacy)
+        == "pass"
+    )
 
 
 def poll_health(
@@ -82,11 +107,27 @@ def poll_health(
                     version_info=version_info,
                     database_manager=database_manager,
                 )
+                # Odoo 13 predates /web/health. Only a missing route may use
+                # its existing version endpoint; never mask a server error.
+                legacy = False
+                if (
+                    not version_info
+                    and not database_manager
+                    and response.status_code == HTTPStatus.NOT_FOUND
+                ):
+                    response = _request_readiness(
+                        http,
+                        f"{base_url.rstrip('/')}/web/webclient/version_info",
+                        version_info=True,
+                        database_manager=False,
+                    )
+                    legacy = True
                 if response.status_code == HTTPStatus.OK:
                     data = cast("dict[str, ModuleJsonValue]", response.json())
                     status = _readiness_status(
                         data,
-                        version_info=version_info,
+                        version_info=version_info or legacy,
+                        legacy=legacy,
                         database_manager=database_manager,
                     )
                     if status == "pass":

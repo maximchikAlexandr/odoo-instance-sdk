@@ -1197,6 +1197,21 @@ New global environment worktrees SHALL live below the unified `~/.odcli/` root w
 - **WHEN** checkout provisions a new environment
 - **THEN** every SDK-owned global artifact is rooted below the canonical user root
 
+### Requirement: Owned structured run logs
+When structured Odoo logging is enabled, each run SHALL store its logfile and metadata under `<environment-root>/logs/<run_id>/`. The generated `odoo.conf` SHALL keep the environment-owned logfile and SHALL NOT be replaced by a credential-bearing copy. Environment removal SHALL delete a run directory only when it is owned by that environment and the existing removal provenance checks pass. Those run files SHALL count toward the environment `other_files_bytes` total. No retention or garbage collection SHALL be added.
+
+#### Scenario: Generated config stays the environment logfile
+- **WHEN** a structured run starts
+- **THEN** the generated `odoo.conf` still points at the environment logfile and the process receives one run-specific logfile override
+
+#### Scenario: Removal deletes owned run directories
+- **WHEN** environment removal succeeds for an environment that owns structured run directories
+- **THEN** those directories are removed and a run directory outside that environment is left untouched
+
+#### Scenario: Run logs count as other files
+- **WHEN** environment storage is measured and owned run logs exist
+- **THEN** their bytes are included in `other_files_bytes`
+
 ### Requirement: CheckoutInventory with main checkout row
 
 `EnvironmentResource` SHALL expose a `CheckoutInventory` projection that includes the main checkout of each selected project as the first typed row with `kind = main | environment`, a stable `project_id`, and a nullable `environment_id`. The main checkout SHALL NOT be modelled as a synthetic environment. The base row SHALL contain working identity and state: kind/name and project; branch, short SHA, and canonical worktree path; commits ahead of the base branch plus added and deleted lines; compact Odoo status `running | stopped | unavailable` without PID or metrics; and bound database/DB mode when applicable.
@@ -1589,3 +1604,17 @@ After restore existence and neutralization postconditions, but before the catalo
 
 - **WHEN** COPY requires an auxiliary Database Manager while the primary Odoo is listening on its configured port
 - **THEN** checkout uses the existing distinct helper port and does not stop, reconfigure, or replace the primary process
+
+### Requirement: Recover an interrupted caller-owned COPY in place
+
+`EnvironmentResource.recover_command()` and `odcli env recover` SHALL finish an already restored caller-owned COPY whose state is `failed`, `cleanup_failed`, or `ready`. The operation SHALL revalidate the adopted project, clean exact commit, private configuration, restore journal, database OID, and cluster ownership before mutation. It SHALL neutralize the captured database through the selected `odoo13` or `odoo13_extended` profile and SHALL publish `ready`, restored journal stage, and applied settings only after SQL read-back and filestore checks succeed. It SHALL NOT restore another archive, DROP the target, change Git, start Odoo, or publish `ready` after a failed check. A repeated run SHALL use a fresh command snapshot. Checkout filestore verification SHALL remain strict. Recovery MAY accept only the explicitly captured `aa/<40 lowercase hex>` missing-file manifest; every unlisted, unsafe, or unreadable attachment path SHALL still fail without deleting attachment rows or files.
+
+#### Scenario: Proven interrupted COPY becomes ready
+
+- **WHEN** a stopped caller-owned COPY still has its restored target and passes recovery revalidation
+- **THEN** the same environment becomes `ready` without a new restore, DROP, Git change, or Odoo startup
+
+#### Scenario: Drift does not publish ready
+
+- **WHEN** identity, neutralization, filestore, configuration, or checkout evidence drifts
+- **THEN** recovery fails and leaves the previous lifecycle state and restore journal unchanged

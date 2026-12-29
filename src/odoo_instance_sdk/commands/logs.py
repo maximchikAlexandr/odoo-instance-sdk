@@ -89,6 +89,7 @@ def register_log_commands(parent: click.Group) -> None:  # noqa: C901
         "--format",
         "output_format",
         type=click.Choice(_SEARCH_FORMATS, case_sensitive=True),
+        is_eager=True,
         default=None,
         help="Output format (default: rich).",
     )
