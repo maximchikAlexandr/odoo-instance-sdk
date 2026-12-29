@@ -144,7 +144,9 @@ def _read_environment_descriptor(
     )
     try:
         metadata = os.fstat(descriptor)
-        if before is not None and not _same_identity(before, metadata):
+        if before is not None and _environment_file_identity(
+            metadata
+        ) != _environment_file_identity(before):
             raise ProjectEnvironmentError(f"{path}: dotenv path changed while opening")
         if not stat.S_ISREG(metadata.st_mode):
             raise ProjectEnvironmentError(
@@ -155,7 +157,10 @@ def _read_environment_descriptor(
             parent_after = _validate_environment_directory(
                 path.parent, require_owner_only_directory
             )
-            if not _same_identity(parent_before, parent_after):
+            if (parent_after.st_dev, parent_after.st_ino) != (
+                parent_before.st_dev,
+                parent_before.st_ino,
+            ):
                 raise ProjectEnvironmentError(f"{path}: dotenv directory changed while opening")
         chunks: list[bytes] = []
         while chunk := os.read(descriptor, 64 * 1024):
@@ -166,24 +171,13 @@ def _read_environment_descriptor(
             os.close(descriptor)
 
 
-def _same_identity(before: os.stat_result, after: os.stat_result) -> bool:
-    """Return whether two stats still name the same unreplaced file.
-
-    Device and inode are not enough: a Linux filesystem can recycle the inode
-    as soon as the original file is unlinked. Size and timestamp catch that
-    replacement.
-    """
-
+def _environment_file_identity(metadata: os.stat_result) -> tuple[int, int, int, int, int]:
     return (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-        before.st_mtime_ns,
-    ) == (
-        after.st_dev,
-        after.st_ino,
-        after.st_size,
-        after.st_mtime_ns,
+        metadata.st_dev,
+        metadata.st_ino,
+        metadata.st_size,
+        metadata.st_mtime_ns,
+        metadata.st_ctime_ns,
     )
 
 
@@ -227,7 +221,7 @@ def _open_environment_directory(path: Path, *, require_owner_only: bool) -> int 
         raise ProjectEnvironmentError(f"{path}: unable to read dotenv directory") from exc
     metadata = os.fstat(descriptor)
     if not stat.S_ISDIR(metadata.st_mode) or (
-        before is not None and not _same_identity(before, metadata)
+        before is not None and (metadata.st_dev, metadata.st_ino) != (before.st_dev, before.st_ino)
     ):
         os.close(descriptor)
         raise ProjectEnvironmentError(f"{path}: dotenv directory must be a regular directory")

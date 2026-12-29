@@ -141,6 +141,18 @@ resolution. Eligible bounded machine-readable leaves also support typed
 schema comes from that leaf's typed result, and Rich output is never
 field-filtered. TOON is the compact structured form.
 
+For a resolved command that supports bounded JSON or TOON output, ordinary
+usage errors such as an invalid number, range, or `--fields` path, and a missing
+required argument, return one sanitized `usage_error` document with exit code
+`2`. Unknown commands and formats, plus raw-streaming commands, retain Click's
+native error output. Expected invalid-source and filesystem-access failures
+are reported without tracebacks or secret values. `env show` resolves its
+selector from the local catalogue before collecting metrics and samples only
+the selected project. Metadata commands such as `odcli --help` and
+`odcli --version` defer operation-only imports. Use `-h` or `--help` at the
+root, group, and leaf levels; executable help includes examples and constraints
+for `init`, `env create`, `db restore`, `run`, `exec`, and `test`.
+
 To enter a registered environment worktree, use ordinary shell command substitution: `cd "$(odcli env path <environment>)"`.
 
 All bounded mutating or process-backed leaves support the same inspect-first
@@ -275,8 +287,13 @@ Catalogue lists are project-scoped by default. Use `--all-projects` when a
 global result is intended, for example `odcli backup ls --all-projects` or
 `odcli resource ls --all-projects`; Rich tables format byte values for
 people while JSON/TOON retain exact integer bytes. Project HTTP endpoints use
-the same precedence everywhere: explicit override, `preferred_http_port`, the
-effective `odoo.conf`, then the default port.
+the same precedence everywhere: explicit override, `preferred_http_port`,
+OdCLI's persisted `assigned_http_port`, the effective `odoo.conf`, then port
+8069. A real main-project run reuses a free automatic assignment or selects a
+replacement when it is occupied; an occupied `preferred_http_port` fails
+without changing the pin. Preview does not persist an assignment. Older SDK
+versions with strict manifest parsing may require removing `assigned_http_port`
+before rollback.
 
 ## Common workflows
 
@@ -406,6 +423,16 @@ and the error names `--force-connections`; `odcli stop` remains the
 non-terminating alternative.
 
 ### Prepare a project database
+
+COPY provenance accepts a pinned commit SHA or `origin/<backup-branch>` when
+local Git evidence places the selected commit and backup branch tip on one
+linear ancestry chain. The fetched `origin` branch takes precedence over a
+stale local branch. A planning HEAD containing only `openspec/` changes from
+the common branch ancestor is also accepted after the remote branch advances.
+Missing refs, unrelated histories, diverged runtime changes, and different
+named branches remain mismatches. Adoption checks the adopted checkout's Git
+repository, preserves the explicit base and resolved SHA, and never moves refs.
+Branch provenance establishes lineage, not the exact commit of a backup snapshot.
 
 Database refresh can use a pinned remote test instance while keeping its
 master password outside the manifest. This complete example refreshes backups
@@ -658,6 +685,7 @@ odcli git commit "describe the staged change" --ticket PROJ-123 --dry-run
 multica workspace member list --output json  # copy the person's user_id as MEMBER_USER_ID
 odcli git commit "describe the staged change" --member-id MEMBER_USER_ID --tag IMP --dry-run
 odcli git check --base main --format json
+odcli git rename-branch ICODE-91 --dry-run
 odcli git absorb --dry-run
 odcli git sync --base main --push --dry-run
 ```
@@ -726,13 +754,19 @@ odcli --env feature/customer-credit shell --dry-run --format toon -- --dev
 respective machine-readable forms. Supplying either output format without
 `--dry-run` is rejected by Click with exit `2` before SDK resolution or process
 launch. `logs
---follow`, the monitor server, and normal interactive shell/run streams are
+--follow`, `monitor start`, and normal interactive shell/run streams are
 documented native transports because they are intentionally unbounded or
 interactive rather than finite plan documents.
 
 `run -d` / `--detach` launches Odoo in the background through the same
 inspect-then-run boundary, then returns once the process is alive with its
-pid, endpoint, and log path. One shared resolver chooses the effective
+pid, endpoint, log path, and bounded HTTP-port provenance. The additive
+`DetachedLaunchResult` fields are `http_port` (the selected integer endpoint),
+`http_port_selection` (`null` or `explicit`, `automatic_reused`,
+`automatic_fallback`), and `http_port_fallback_reason` (`null`, `occupied`, or
+`unavailable`). `occupied` means the configured endpoint is listening;
+`unavailable` means it is reserved or otherwise unavailable. A foreground
+Rich run prints a notice when automatic selection falls back. One shared resolver chooses the effective
 logfile: an explicit non-empty `logfile` in effective `odoo.conf` wins;
 otherwise `odoo.log` next to the effective config is created before spawn and
 passed to Odoo through `--logfile` without editing the user's config. New
@@ -754,8 +788,16 @@ the tokens after it are preserved in order and repeated values are allowed.
 The SDK rejects managed runtime overrides before capture, including config and
 database/credential, addons/upgrade/data-path, HTTP/gevent/longpolling bind or
 port, and logfile option families. Dry-run captures and redacts the same argv
-without recording use or starting Odoo; normal `run` forwards native stdin,
-stdout, and stderr and returns Odoo's exit code.
+without recording use or starting Odoo. On Unix, catalogue-owned `run` and
+`run --detach` register a foreground child of OdCLI's private Supervisor.
+`run --detach` returns after that process is alive; HTTP readiness stays a
+separate check. Foreground Ctrl-C stops log follow, exits 130, and leaves Odoo
+running. `odcli stop` stops only that saved program, and a repeated stop is
+success. A machine reboot does not start the daemon or any program again.
+Managed run, stop, and monitor are unsupported on Windows. `odcli monitor`
+starts a separate program; `monitor stop`, `restart`, `status`, and `logs`
+talk to Supervisor even when the HTTP API is down, and stopping one does not
+stop the other.
 
 ### Bug reports and self-upgrade
 
@@ -829,6 +871,7 @@ sentence; use the entry's `--help` for exact options.
 - `odcli env create` — Plan or create an isolated Ticket worktree and environment (`env checkout` is the retained spelling).
 - `odcli env ls` — List registered environments, active-only unless `--all` is requested.
 - `odcli env path` — Print one active environment's absolute worktree path.
+- `odcli env recover` — Finish a restored caller-owned COPY in place without DROP or Odoo startup.
 - `odcli env rm` — Remove a registered environment and its owned artifacts safely.
 - `odcli env sync` — Rebuild or synchronize an environment's Python dependencies.
 - `odcli stop` — Stop the selected project- or environment-owned proven runtime.
@@ -856,6 +899,7 @@ sentence; use the entry's `--help` for exact options.
 - `odcli module context` — Show repository, Git, dependency, and installed-module context.
 - `odcli git commit` — Create one staged Odoo commit with a checked message.
 - `odcli git check` — Validate Odoo commit history and branch safety.
+- `odcli git rename-branch` — Rename the selected project/environment's current local branch to the next free ticket name; idempotent when already matching, collision-safe, and local-only. Supports `--dry-run`; invoke as `odcli git rename-branch TICKET`.
 - `odcli git absorb` — Absorb staged hunks with optional `git-absorb`.
 - `odcli git clone` — Clone or safely retry an authenticated GitLab repository.
 - `odcli git sync` — Fetch, rebase, validate, and optionally publish a branch.
@@ -880,7 +924,11 @@ sentence; use the entry's `--help` for exact options.
 - `odcli publish` — Publish a ready project or environment through the owned Caddy route.
 - `odcli unpublish` — Remove an owned Caddy publication idempotently.
 - `odcli ps` — Show process and resource inventory from one monitor snapshot.
-- `odcli monitor` — Serve local environment snapshots in headless or dashboard mode.
+- `odcli monitor start` — Start the observability monitor in headless or dashboard mode.
+- `odcli monitor stop` — Stop the supervised monitor without stopping Odoo.
+- `odcli monitor restart` — Restart the supervised monitor without rereading its command.
+- `odcli monitor status` — Show Supervisor status for the monitor.
+- `odcli monitor logs` — Show the captured monitor log.
 - `odcli update` — Self-upgrade an OdCLI uv-tool install.
 <!-- cli-command-inventory:end -->
 

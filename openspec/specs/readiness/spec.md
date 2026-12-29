@@ -33,6 +33,20 @@ Odoo 19.0 endpoint `/web/health` имеет `auth="none"` и возвращае�
 - **WHEN** `/web/health` не отвечает `pass` в течение `timeout`
 - **THEN** `wait_ready` выбрасывает `ReadinessTimeoutError`
 
+### Requirement: Odoo 13 missing health route
+
+The default readiness poll SHALL still request `GET /web/health?db_server_status=true` first. Only an HTTP 404 from that route MAY continue to the existing `POST /web/webclient/version_info` endpoint. That fallback SHALL accept readiness only for HTTP 200 whose `result.server_version` major component is `13`. Any other `/web/health` status, including 500, SHALL NOT use the fallback. A non-13 version SHALL NOT become ready through it. Explicit `version_info` and `database_manager` polls SHALL keep their existing endpoints and SHALL NOT add this fallback.
+
+#### Scenario: Odoo 13 without /web/health
+
+- **WHEN** `/web/health` returns 404 and `/web/webclient/version_info` returns `server_version` `13.0`
+- **THEN** `poll_health` returns a successful `ReadinessResult`
+
+#### Scenario: Health server error is not masked
+
+- **WHEN** `/web/health` returns 500
+- **THEN** the version endpoint is not called and the poll ends with `ReadinessTimeoutError`
+
 ### Requirement: `doctor` reports cluster state read-only
 
 `odcli doctor` MUST сообщать cluster mode, ownership, endpoint, health и Docker Compose availability без изменения состояния (без `up`/`stop`/`config`).

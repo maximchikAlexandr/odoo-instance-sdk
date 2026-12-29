@@ -31,16 +31,21 @@ from odoo_instance_sdk.internal.git_sync import SyncSteps, execute_sync
 from odoo_instance_sdk.models import (
     CommandResult,
     GitAbsorbResult,
+    GitBranchRenameResult,
     GitCheckIssue,
     GitCheckResult,
     GitCommitContext,
     GitRepositorySnapshot,
     GitSyncResult,
+    StagedPatch,
 )
 from odoo_instance_sdk.project import ProjectConfig, effective_ticket_settings
 from odoo_instance_sdk.resources import git_member_commit
 from odoo_instance_sdk.resources.git_generic import GenericGitMixin
-from odoo_instance_sdk.resources.git_runtime import worktree as _worktree
+from odoo_instance_sdk.resources.git_runtime import (
+    command_result as _command_result,
+    worktree as _worktree,
+)
 from odoo_instance_sdk.resources.gitlab_mr import GitLabMergeRequestMixin
 
 if TYPE_CHECKING:
@@ -77,23 +82,6 @@ def _cleanup_secret_channel(path: str | None) -> None:
     if path is not None:
         with contextlib.suppress(OSError):
             os.unlink(path)
-
-
-def _command_result(value: ProcessResult, step: PreparedStep) -> CommandResult:
-    from odoo_instance_sdk.internal.proc.redaction import redacted_projection
-
-    secrets = step.secret_values
-    stdout = redacted_projection(_text(value.stdout), secrets=secrets, field="stdout")
-    stderr = redacted_projection(_text(value.stderr), secrets=secrets, field="stderr")
-    return CommandResult(
-        args=list(step.public_projection().argv),
-        returncode=value.returncode,
-        stdout=stdout if isinstance(stdout, str) else str(stdout),
-        stderr=stderr if isinstance(stderr, str) else str(stderr),
-        duration=value.duration,
-        cwd=value.cwd,
-        environment=step.public_projection().environment_overrides,
-    )
 
 
 def _step(
@@ -165,14 +153,6 @@ def _capture_probe(step: PreparedStep, *, allow_failure: bool = False) -> Proces
     if result.returncode != 0 and not allow_failure:
         raise GitWorkflowError(f"Git planning probe failed: {step.step_id}")
     return result
-
-
-def _remote_head(value: str) -> str | None:
-    for line in value.splitlines():
-        sha, separator, ref = line.strip().partition("\t")
-        if separator and ref.startswith("refs/heads/") and re.fullmatch(r"[0-9a-fA-F]{40}", sha):
-            return sha
-    return None
 
 
 def _validate_description(description: str) -> str:
@@ -383,6 +363,14 @@ class GitResource(GitLabMergeRequestMixin, GenericGitMixin):
     def __init__(self, instance: OdooInstance) -> None:
         self._instance = instance
 
+    def rename_branch_command(self, ticket: str) -> Command[GitBranchRenameResult]:
+        from odoo_instance_sdk.resources.git_rename import rename_branch_command
+
+        return rename_branch_command(self, ticket)
+
+    def rename_branch(self, ticket: str) -> GitBranchRenameResult:
+        return self.rename_branch_command(ticket).run()
+
     def passthrough_command(
         self,
         args: Sequence[str],
@@ -435,6 +423,16 @@ class GitResource(GitLabMergeRequestMixin, GenericGitMixin):
             environment=environment,
             secret_values=secret_values,
         ).run()
+
+    def staged_patch_command(self) -> Command[StagedPatch]:
+        """Return one read-only redacted snapshot of the staged patch."""
+        from odoo_instance_sdk.resources.git_runtime import build_staged_patch_command
+
+        return build_staged_patch_command(self._instance)
+
+    def staged_patch(self) -> StagedPatch:
+        """Read the staged patch snapshot."""
+        return self.staged_patch_command().run()
 
     def commit_context_command(self, description: str, *, ticket: str | None = None, tag: str | None = None) -> Command[GitCommitContext]:  # fmt: skip
         from odoo_instance_sdk.execution import Command
@@ -728,7 +726,7 @@ class GitResource(GitLabMergeRequestMixin, GenericGitMixin):
         root = _worktree(self._instance)
         resolved = _base_ref(self._instance, base)
         verified = _verified_base_ref(root, resolved)
-        args = ["-C", str(root), "--base", verified]
+        args = ["--base", verified]
         if dry_run:
             args.append("--dry-run")
         if and_rebase:

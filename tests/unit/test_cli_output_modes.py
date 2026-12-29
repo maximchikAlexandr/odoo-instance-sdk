@@ -30,6 +30,7 @@ from odoo_instance_sdk.commands import (
     output as output_commands,
     remote as _remote_commands,
 )
+from odoo_instance_sdk.commands.cli_parts.registration import _LazyCommand
 from odoo_instance_sdk.commands.context import ResolvedContext
 from odoo_instance_sdk.commands.output import (
     JsonValue,
@@ -112,7 +113,7 @@ from odoo_instance_sdk.models import (
 from odoo_instance_sdk.project import ProjectConfig
 from odoo_instance_sdk.resources.environment import EnvironmentDatabaseMode, EnvironmentState
 from odoo_instance_sdk.resources.postgres import PostgresCluster
-from tests.integration.real_odoo.contracts import validate_leaf_metadata
+from tests.integration.real_odoo.contracts import cli_leaf_paths, validate_leaf_metadata
 
 T = TypeVar("T")
 
@@ -396,6 +397,18 @@ _PUBLIC_LEAF_DATA: tuple[PublicLeafCase, ...] = (
         e2e_disposition="critical",
         e2e_evidence=("E2E-CP-04",),
         e2e_rationale="public `--hash-lock`/digest sync, `--require-hashes`, and idempotency",
+    ),
+    PublicLeafCase(
+        ("env", "recover"),
+        ("env", "recover", "env-1", "--expected-commit", "a" * 40),
+        classification="mutating-or-spawning",
+        requires_dry_run=True,
+        sdk_primitive="EnvironmentResource.recover_command",
+        e2e_disposition="not-applicable",
+        e2e_rationale=(
+            "requires a retained failed caller-owned Odoo 13 COPY, unlike the disposable Odoo 19 suite; "
+            "covered by recorded-executor recovery tests and the UNI-114 source-backed recovery evidence"
+        ),
     ),
     PublicLeafCase(
         ("remote", "ls"),
@@ -858,14 +871,48 @@ _PUBLIC_LEAF_DATA: tuple[PublicLeafCase, ...] = (
         e2e_rationale="exact target database and exit semantics",
     ),
     PublicLeafCase(
-        ("monitor",),
-        ("monitor",),
+        ("monitor", "start"),
+        ("monitor", "start", "--headless", "--no-open"),
         exception_reason="long-running monitor server has no finite bounded output plan",
         classification="native-passthrough",
         requires_dry_run=False,
         cli_only_reason="live monitor terminal presentation boundary",
         e2e_disposition="not-applicable",
         e2e_rationale="Long-running dashboard service is a separate CI/dashboard concern and does not validate Odoo 19 lifecycle",
+    ),
+    PublicLeafCase(
+        ("monitor", "stop"),
+        ("monitor", "stop", "--dry-run"),
+        classification="mutating-or-spawning",
+        requires_dry_run=True,
+        sdk_primitive="stop_monitor_command",
+        e2e_disposition="not-applicable",
+        e2e_rationale="Supervisor monitor stop is outside the disposable Odoo fixture",
+    ),
+    PublicLeafCase(
+        ("monitor", "restart"),
+        ("monitor", "restart", "--dry-run"),
+        classification="mutating-or-spawning",
+        requires_dry_run=True,
+        sdk_primitive="restart_monitor_command",
+        e2e_disposition="not-applicable",
+        e2e_rationale="Supervisor monitor restart is outside the disposable Odoo fixture",
+    ),
+    PublicLeafCase(
+        ("monitor", "status"),
+        ("monitor", "status"),
+        classification="bounded-read-only",
+        sdk_primitive="monitor_status_command",
+        e2e_disposition="not-applicable",
+        e2e_rationale="Supervisor monitor status is outside the disposable Odoo fixture",
+    ),
+    PublicLeafCase(
+        ("monitor", "logs"),
+        ("monitor", "logs"),
+        classification="bounded-read-only",
+        sdk_primitive="monitor_logs_command",
+        e2e_disposition="not-applicable",
+        e2e_rationale="Supervisor monitor logs are outside the disposable Odoo fixture",
     ),
     PublicLeafCase(
         ("git", "commit"),
@@ -903,6 +950,15 @@ _PUBLIC_LEAF_DATA: tuple[PublicLeafCase, ...] = (
         sdk_primitive="GitResource.check_command",
         e2e_disposition="not-applicable",
         e2e_rationale="upstream Git policy inspection is covered by unit contracts",
+    ),
+    PublicLeafCase(
+        ("git", "rename-branch"),
+        ("git", "rename-branch", "ICODE-91", "--dry-run"),
+        classification="mutating-or-spawning",
+        requires_dry_run=True,
+        sdk_primitive="GitResource.rename_branch_command",
+        e2e_disposition="not-applicable",
+        e2e_rationale="isolated numbered Git rename is verified by the independent GRB walkthrough, outside the Odoo lifecycle matrix",
     ),
     PublicLeafCase(
         ("git", "absorb"),
@@ -1002,7 +1058,7 @@ PUBLIC_LEAF_CASES = tuple(_PUBLIC_LEAF_DATA)
 
 
 def test_cli_fixture_covers_registered_inventory_exactly() -> None:
-    assert {case.path for case in PUBLIC_LEAF_CASES} == _cli_leaf_paths(cli)
+    assert {case.path for case in PUBLIC_LEAF_CASES} == cli_leaf_paths(cli)
 
 
 def _matrix_environment() -> SimpleNamespace:
@@ -1025,26 +1081,16 @@ def _matrix_environment() -> SimpleNamespace:
     )
 
 
-def _cli_leaf_paths(command: click.Command, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
-    if not isinstance(command, click.Group):
-        return {prefix}
-    return {
-        leaf_path
-        for name, child in command.commands.items()
-        for leaf_path in _cli_leaf_paths(child, (*prefix, name))
-    }
-
-
 validate_leaf_metadata(
     PUBLIC_LEAF_CASES,
-    registered_paths=_cli_leaf_paths(cli),
+    registered_paths=cli_leaf_paths(cli),
 )
 
 
 def test_public_leaf_inventory_is_complete_and_classified() -> None:
     paths = [case.path for case in PUBLIC_LEAF_CASES]
     assert len(paths) == len(set(paths))
-    assert set(paths) == _cli_leaf_paths(cli)
+    assert set(paths) == cli_leaf_paths(cli)
     valid_classes = {
         "bounded-read-only",
         "process-previewable-read-only",
@@ -1492,6 +1538,19 @@ def _patch_leaf_external(  # noqa: C901
         raise RuntimeError("isolated external operation failed")
 
     path = case.path
+    if path == ("env", "recover"):
+        client = MagicMock()
+        client.environments.recover_command.return_value = _matrix_command(
+            {"state": "ready", "neutralized": True},
+            error=RuntimeError("isolated external operation failed") if failing else None,
+        )
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.env.recovery.OdooClient", lambda **_kwargs: client
+        )
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.env.recovery.resolve_project_path", lambda _ctx: tmp_path
+        )
+        return
     if path == ("init",):
         return
     if path == ("prepare-venv",):
@@ -1568,18 +1627,23 @@ def _patch_leaf_external(  # noqa: C901
 
     if path == ("env", "show"):
 
+        def resolve_catalogue(selector: str | None, *, cwd: Path) -> tuple[str, str]:
+            assert selector == "env-1"
+            assert cwd == Path.cwd()
+            return "env-1", "project-1"
+
         class FakeMonitor:
-            def snapshot(self) -> Snapshot:
-                return Snapshot(
-                    schema_version=3,
-                    generated_at=datetime(2020, 1, 1, tzinfo=UTC),
-                    projects=(),
-                    environments=(),
-                )
+            def snapshot(self, *, project_id: str | None = None) -> SimpleNamespace:
+                assert project_id == "project-1"
+                return SimpleNamespace(generated_at=datetime(2020, 1, 1, tzinfo=UTC))
 
         monkeypatch.setattr(
             "odoo_instance_sdk.commands.env.checkout.EnvironmentMonitor",
             FakeMonitor,
+        )
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.env.checkout._resolve_env_show_catalogue",
+            resolve_catalogue,
         )
         monkeypatch.setattr(
             "odoo_instance_sdk.commands.env.checkout.select_snapshot_environment",
@@ -1678,7 +1742,7 @@ def _patch_leaf_external(  # noqa: C901
         return
 
     if path[:2] == ("env", "create"):
-        from odoo_instance_sdk.commands.env.checkout import _TicketAllocation
+        from odoo_instance_sdk.internal.ticket_branch_allocation import TicketAllocation
 
         ticket = path[2] if len(path) > 2 else "PROJ-123"
         plan = _matrix_checkout_plan()
@@ -1687,7 +1751,7 @@ def _patch_leaf_external(  # noqa: C901
             private_projection=plan,
             error=RuntimeError("isolated external operation failed") if failing else None,
         )
-        allocation = _TicketAllocation(
+        allocation = TicketAllocation(
             ticket=ticket,
             branch=ticket,
             repo_root=tmp_path,
@@ -1700,7 +1764,7 @@ def _patch_leaf_external(  # noqa: C901
 
         def build_ticket_checkout(
             *_args: object, **_kwargs: object
-        ) -> tuple[Command[Any], _TicketAllocation]:
+        ) -> tuple[Command[Any], TicketAllocation]:
             if failing:
                 raise RuntimeError("isolated external operation failed")
             return checkout_command, allocation
@@ -2032,6 +2096,7 @@ def _patch_leaf_external(  # noqa: C901
             resource.sync_command.side_effect = fail_operation
             resource.generic_sync_command.side_effect = fail_operation
             resource.merge_request_command.side_effect = fail_operation
+            resource.rename_branch_command.side_effect = fail_operation
         else:
             resource.commit_command.return_value = _matrix_command(
                 _command_result(0, {"result": {"status": "committed"}})
@@ -2041,6 +2106,13 @@ def _patch_leaf_external(  # noqa: C901
             )
             resource.clone_command.return_value = _matrix_command(
                 _command_result(0, {"result": {"status": "cloned"}})
+            )
+            resource.rename_branch_command.return_value = _matrix_command(
+                __import__(
+                    "odoo_instance_sdk.models", fromlist=["GitBranchRenameResult"]
+                ).GitBranchRenameResult(
+                    previous_branch="feature", selected_branch="ICODE-91", renamed=True
+                )
             )
         resource.check_command.return_value = _matrix_command(
             __import__("odoo_instance_sdk.models", fromlist=["GitCheckResult"]).GitCheckResult(
@@ -2483,6 +2555,39 @@ def _patch_leaf_external(  # noqa: C901
         monkeypatch.setattr(
             "odoo_instance_sdk.commands.bug_report.bug_report_submit_preview",
             fail_operation if failing else lambda _report_id: preview,
+        )
+        return
+
+    if path == ("monitor", "stop"):
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.cli_parts.monitor.stop_monitor_command",
+            fail_operation
+            if failing
+            else lambda: _matrix_command({"status": "stopped", "program": "odcli-monitor"}),
+        )
+        return
+    if path == ("monitor", "restart"):
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.cli_parts.monitor.restart_monitor_command",
+            fail_operation
+            if failing
+            else lambda: _matrix_command({"status": "restarted", "program": "odcli-monitor"}),
+        )
+        return
+    if path == ("monitor", "status"):
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.cli_parts.monitor.monitor_status_command",
+            fail_operation
+            if failing
+            else lambda: _matrix_command({"status": "STOPPED", "program": "odcli-monitor"}),
+        )
+        return
+    if path == ("monitor", "logs"):
+        monkeypatch.setattr(
+            "odoo_instance_sdk.commands.cli_parts.monitor.monitor_logs_command",
+            fail_operation
+            if failing
+            else lambda: _matrix_command({"status": "ok", "program": "odcli-monitor", "log": ""}),
         )
         return
 
@@ -3040,11 +3145,100 @@ def _command(path: tuple[str, ...]) -> click.Command:
     for name in path:
         assert isinstance(command, click.Group)
         command = command.commands[name]
-    return command
+    return command._loader() if isinstance(command, _LazyCommand) else command
 
 
 def _option_names(command: click.Command) -> set[str]:
     return {option for param in command.params for option in param.opts}
+
+
+@dataclass(frozen=True)
+class UsageErrorCase:
+    leaf: PublicLeafCase
+    argv: tuple[str, ...]
+    expected_exit: int = 2
+    expected_code: str = "usage_error"
+
+
+def _usage_error_cases() -> tuple[UsageErrorCase, ...]:
+    cases: list[UsageErrorCase] = []
+    for case in PUBLIC_LEAF_CASES:
+        if not case.is_bounded:
+            continue
+        command = _command(case.path)
+        for param in command.params:
+            if isinstance(param.type, click.IntRange):
+                option = next((name for name in param.opts if name.startswith("--")), None)
+                if option is None:
+                    continue
+                cases.append(UsageErrorCase(case, (option, "not-a-number")))
+                if param.type.min is not None:
+                    out_of_range = param.type.min - 1
+                elif param.type.max is not None:
+                    out_of_range = param.type.max + 1
+                else:
+                    continue
+                cases.append(UsageErrorCase(case, (f"{option}={out_of_range}",)))
+            if param.required:
+                cases.append(UsageErrorCase(case, ()))
+            if param.name == "field_selection":
+                cases.append(UsageErrorCase(case, ("--fields", "__unknown_field__")))
+    return tuple(cases)
+
+
+@pytest.mark.parametrize(
+    "case",
+    _usage_error_cases(),
+    ids=lambda value: f"{'.'.join(value.leaf.path)}:{' '.join(value.argv) or 'missing'}",
+)
+def test_supported_machine_usage_errors_have_json_toon_parity(
+    case: UsageErrorCase,
+) -> None:
+    documents: list[object] = []
+    for mode in ("json", "toon"):
+        invoked = CliRunner().invoke(cli, [*case.leaf.path, *case.argv, "--format", mode])
+        assert invoked.exit_code == case.expected_exit, invoked.output
+        assert invoked.stderr == ""
+        assert invoked.stdout
+        assert "\x1b" not in invoked.stdout
+        document = _decode_document(invoked.stdout, mode)
+        assert document["ok"] is False  # type: ignore[index]
+        assert document["error"]["code"] == case.expected_code  # type: ignore[index]
+        documents.append(document)
+    assert documents[0] == documents[1]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        case
+        for case in PUBLIC_LEAF_CASES
+        if case.is_bounded and any(param.required for param in _command(case.path).params)
+    ],
+    ids=lambda case: ".".join(case.path),
+)
+def test_missing_required_arguments_use_supported_machine_usage_error(
+    case: PublicLeafCase,
+) -> None:
+    documents: list[object] = []
+    for mode in ("json", "toon"):
+        invoked = CliRunner().invoke(cli, [*case.path, "--format", mode])
+        assert invoked.exit_code == 2, invoked.output
+        assert invoked.stderr == ""
+        document = _decode_document(invoked.stdout, mode)
+        assert document["error"]["code"] == "usage_error"  # type: ignore[index]
+        documents.append(document)
+    assert documents[0] == documents[1]
+
+
+def test_env_create_missing_ticket_has_actionable_public_machine_error() -> None:
+    invoked = CliRunner().invoke(cli, ["env", "create", "--format", "json"])
+
+    assert invoked.exit_code == 2
+    document = json.loads(invoked.stdout)
+    assert document["ok"] is False
+    assert document["error"]["code"] == "usage_error"
+    assert "TICKET" in document["error"]["message"]
 
 
 def test_format_options_are_local_to_exactly_the_bounded_leaves() -> None:

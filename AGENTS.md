@@ -69,9 +69,14 @@ positive.
 
 The architecture inventory and contract tests are the checked source for
 current direct launches, output writes, imprecise annotations, module-local
-subprocess patches, and public methods that transitively spawn. Shrink those
-line-specific entries as each migration lands; do not silence a new finding by
-moving it to an undocumented allowlist.
+subprocess patches, and public methods that transitively spawn. Shrink the
+inventory as each migration lands. Each direct output exception in
+`OUTPUT_WRITE_REASONS` must identify one module, qualified scope and normalized
+call with a concrete reason. Keep line numbers in diagnostics.
+Do not silence new findings by moving them to an undocumented allowlist.
+Generate reports with `uv run python scripts/check_e2e_contract.py --write`
+and verify them without `--write`. Do not commit generated tables or manual
+leaf totals. The registered Click tree determines the required paths.
 
 ## SDK-first CLI boundary
 

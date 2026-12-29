@@ -4,8 +4,10 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import click
 import pytest
 
+from scripts.check_e2e_contract import check_report, check_reports, command_matrix
 from scripts.real_odoo_pins import (
     E2E_PINS,
     PHASE_BUDGETS,
@@ -21,20 +23,70 @@ from scripts.real_odoo_pins import (
 )
 from tests.integration.real_odoo.contracts import (
     CANONICAL_INVENTORY_BASE,
-    CANONICAL_LEAF_COUNT,
     ORIGINAL_AUDIT_BASE,
     ContractError,
-    check_matrix_document,
+    render_matrix_document,
 )
 from tests.unit.test_cli_output_modes import PUBLIC_LEAF_CASES
 
 
-def test_generated_matrix_matches_canonical_inventory() -> None:
-    path = Path("tests/integration/real_odoo/command-matrix.md")
+def test_generated_matrix_matches_canonical_inventory(tmp_path: Path) -> None:
+    check_reports(tmp_path, write=True)
+    path = tmp_path / "command-matrix.md"
     actual = path.read_bytes()
-    check_matrix_document(str(path), PUBLIC_LEAF_CASES)
+    check_reports(tmp_path)
     assert actual == path.read_bytes()
-    assert actual.count(b"| `") == CANONICAL_LEAF_COUNT
+    lines = [line for line in actual.decode().splitlines() if line.startswith("| `")]
+    for line, case in zip(lines, PUBLIC_LEAF_CASES, strict=True):
+        evidence = " / ".join(case.e2e_evidence)
+        assert line.split(" | ") == [
+            f"| `{' '.join(case.path)}`",
+            case.classification,
+            "yes" if case.requires_dry_run or "--dry-run" in case.args else "no",
+            case.e2e_disposition,
+            (f"{evidence}: " if evidence else "") + case.e2e_rationale + " |",
+        ]
+    scenarios = Path("tests/integration/real_odoo/scenario-coverage.md")
+    assert actual.endswith(scenarios.read_bytes())
+
+
+@pytest.mark.parametrize("filename", ["command-matrix.md", "output-writes.md"])
+def test_missing_or_changed_report_fails_closed(tmp_path: Path, filename: str) -> None:
+    path = tmp_path / filename
+    expected = b"# Report\n"
+    path.write_bytes(b"# Report\r\n")
+    with pytest.raises(ContractError, match=filename):
+        check_report(path, expected)
+    path.unlink()
+    with pytest.raises(ContractError, match=filename):
+        check_report(path, expected)
+
+
+@pytest.mark.parametrize(
+    ("paths", "error"),
+    [
+        (("one",), "missing=.*two"),
+        (("one", "two", "extra"), "extra=.*extra"),
+        (("one", "other"), "missing=.*two.*extra=.*other"),
+        (("one", "one"), "duplicate paths"),
+    ],
+)
+def test_matrix_validates_actual_click_paths(paths: tuple[str, ...], error: str) -> None:
+    group = click.Group("root", commands=[click.Command("one"), click.Command("two")])
+    cases = [replace(PUBLIC_LEAF_CASES[0], path=(name,)) for name in paths]
+    with pytest.raises(ContractError, match=error):
+        render_matrix_document(cases, group)
+
+
+def test_matrix_grows_with_registered_commands() -> None:
+    group = click.Group("root")
+    cases = []
+    for name in ("one", "two"):
+        group.add_command(click.Command(name))
+        cases.append(replace(PUBLIC_LEAF_CASES[0], path=(name,)))
+        matrix = render_matrix_document(cases, group)
+        assert matrix.count("| `") == len(cases)
+        assert f"| `{name}` |" in matrix
 
 
 def test_new_leaf_without_metadata_fails_closed() -> None:
@@ -78,8 +130,19 @@ def test_pins_are_exact_and_immutable() -> None:
         validate_pins(replace(E2E_PINS, pip_audit="pip-audit==2.10.0"))
 
 
+@pytest.mark.parametrize("text", ["unrelated prose", "## Scenario coverage\n\n"])
+def test_matrix_requires_reviewed_scenarios(
+    text: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenarios = tmp_path / "scenarios.md"
+    scenarios.write_text(text, encoding="utf-8")
+    monkeypatch.setattr("tests.integration.real_odoo.contracts._SCENARIOS", scenarios)
+    with pytest.raises(ContractError, match="scenario coverage"):
+        command_matrix()
+
+
 def test_matrix_provenance_uses_both_reviewed_bases() -> None:
-    matrix = Path("tests/integration/real_odoo/command-matrix.md").read_text(encoding="utf-8")
+    matrix = command_matrix()
     assert f"canonical-inventory base `{CANONICAL_INVENTORY_BASE}`" in matrix
     assert f"full-change audit base remains `{ORIGINAL_AUDIT_BASE}`" in matrix
 

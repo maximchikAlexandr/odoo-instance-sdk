@@ -41,7 +41,7 @@ from odoo_instance_sdk.internal.project_env import ProjectEnvironmentError, load
 from odoo_instance_sdk.internal.secret_store import SecretStore
 from odoo_instance_sdk.internal.transport.gitlab import GitLabHttpClient
 from odoo_instance_sdk.models import GitLabCredentialContext, GitMergeRequestResult
-from odoo_instance_sdk.resources.git import _command_result
+from odoo_instance_sdk.resources.git_runtime import command_result
 
 MEMBER_A = "11111111-1111-4111-8111-111111111111"
 MEMBER_B = "22222222-2222-4222-8222-222222222222"
@@ -280,6 +280,15 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
     explicit_env.write_text("ODCLI_GITLAB_TOKEN_ALICE=explicit-token\n", encoding="utf-8")
     explicit_env.chmod(0o600)
     target = explicit_env if explicit else project_env
+    original = target.stat()
+    original_identity = original.st_dev, original.st_ino
+    replacement = tmp_path / "replacement.env"
+    replacement.write_text("ODCLI_GITLAB_TOKEN_ALICE=attacker-token\n", encoding="utf-8")
+    replacement.chmod(0o600)
+    prepared_replacement = replacement.stat()
+    replacement_identity = prepared_replacement.st_dev, prepared_replacement.st_ino
+    assert replacement_identity != original_identity
+    displaced = tmp_path / "displaced-env"
     original_open = os.open
     swapped = False
 
@@ -292,18 +301,14 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
     ) -> int:
         nonlocal swapped
         if path == target and dir_fd is None and not swapped:
+            target.rename(displaced)
+            held_inode = displaced.stat()
+            assert (held_inode.st_dev, held_inode.st_ino) == original_identity
+            os.replace(replacement, target)
+            current_replacement = target.stat()
+            assert (current_replacement.st_dev, current_replacement.st_ino) == replacement_identity
+            assert (current_replacement.st_dev, current_replacement.st_ino) != original_identity
             swapped = True
-            target.unlink()
-            hold = target.with_name(f"{target.name}.inode-hold")
-            hold_fd = original_open(
-                hold, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600
-            )
-            os.close(hold_fd)
-            replacement = original_open(
-                target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600
-            )
-            os.write(replacement, b"ODCLI_GITLAB_TOKEN_ALICE=attacker-token\n")
-            os.close(replacement)
         return original_open(path, flags, mode, dir_fd=dir_fd)
 
     monkeypatch.setattr(os, "O_NOFOLLOW", 0)
@@ -313,7 +318,44 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
         load_environment_file(target)
 
     assert swapped
+    assert replacement_identity != original_identity
     assert "attacker-token" not in str(failure.value)
+
+
+def test_dotenv_loader_rejects_reused_inode_when_metadata_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / "explicit.env"
+    env_file.write_text("ODCLI_GITLAB_TOKEN_ALICE=selected-token\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    original_fstat = os.fstat
+
+    def reused_inode(descriptor: int) -> os.stat_result:
+        metadata = original_fstat(descriptor)
+        return os.stat_result(
+            (
+                metadata.st_mode,
+                metadata.st_ino,
+                metadata.st_dev,
+                metadata.st_nlink,
+                metadata.st_uid,
+                metadata.st_gid,
+                metadata.st_size + 1,
+                metadata.st_atime,
+                metadata.st_mtime + 1,
+                metadata.st_ctime + 1,
+            ),
+            {
+                "st_atime_ns": metadata.st_atime_ns,
+                "st_mtime_ns": metadata.st_mtime_ns + 1,
+                "st_ctime_ns": metadata.st_ctime_ns + 1,
+            },
+        )
+
+    monkeypatch.setattr(os, "O_NOFOLLOW", 0)
+    monkeypatch.setattr(os, "fstat", reused_inode)
+    with pytest.raises(ProjectEnvironmentError, match="changed while opening"):
+        load_environment_file(env_file)
 
 
 def test_dotenv_loader_sanitizes_open_error(
@@ -814,7 +856,7 @@ def test_credential_secret_is_redacted_from_child_projection_and_gitlab_failure(
     assert secret not in repr(projection)
     assert secret not in str(projection)
     process = SubprocessExecutor().execute(step)
-    result = _command_result(process, step)
+    result = command_result(process, step)
     assert result.returncode == 3
     assert secret not in result.stdout
     assert secret not in result.stderr

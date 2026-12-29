@@ -9,11 +9,9 @@ import re
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from odoo_instance_sdk.exceptions import PlanJsonValue, ScaffoldError
-from odoo_instance_sdk.execution import JsonValue
-from odoo_instance_sdk.internal.paths import get_user_config_path
 from odoo_instance_sdk.models.scaffold import (
     BASELINE_COMPONENTS,
     OPTIONAL_COMPONENTS,
@@ -21,6 +19,9 @@ from odoo_instance_sdk.models.scaffold import (
     ScaffoldConfig,
     UserConfig,
 )
+
+if TYPE_CHECKING:
+    from odoo_instance_sdk.execution import JsonValue
 
 _MODULE_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _MANIFEST_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -54,13 +55,15 @@ _MANIFEST_ORDER = (
 
 def user_config_path() -> Path:
     """Return the user configuration file path without creating it."""
+    from odoo_instance_sdk.internal.paths import get_user_config_path
+
     return get_user_config_path()
 
 
 def load_user_config(path: Path | None = None) -> UserConfig:
     """Load the user scaffold file. A missing file returns empty defaults."""
 
-    selected = path if path is not None else get_user_config_path()
+    selected = path if path is not None else user_config_path()
     if not selected.is_file():
         return UserConfig()
     with selected.open("rb") as handle:

@@ -1,8 +1,7 @@
 """Checked baseline for the execution-boundary migration.
 
-The entries in this module are deliberately line-specific.  The architecture
-tests compare the repository's current AST/source findings with this snapshot;
-each migration phase must remove its entries instead of silently growing a
+The architecture tests compare current AST/source findings with this snapshot.
+Each migration phase must remove its entries instead of silently growing a
 second, undocumented exception list.
 """
 
@@ -44,94 +43,134 @@ ALTERNATE_LIFECYCLE_MECHANIC_TOKENS: Final[frozenset[str]] = frozenset(
 DIRECT_SUBPROCESS_LAUNCHES: Final[frozenset[SourceLocation]] = frozenset({})
 
 
-DIRECT_OUTPUT_WRITES: Final[frozenset[SourceLocation]] = frozenset(
-    {
-        ("src/odoo_instance_sdk/commands/cli_parts/callbacks.py", 563),
-        ("src/odoo_instance_sdk/commands/cli_parts/callbacks.py", 564),
-        ("src/odoo_instance_sdk/commands/cli_parts/registration.py", 481),
-        ("src/odoo_instance_sdk/commands/backup.py", 355),
-        ("src/odoo_instance_sdk/commands/output.py", 115),
-        ("src/odoo_instance_sdk/commands/output.py", 287),
-        ("src/odoo_instance_sdk/commands/output.py", 502),
-        ("src/odoo_instance_sdk/commands/output.py", 504),
-        ("src/odoo_instance_sdk/commands/output.py", 511),
-        ("src/odoo_instance_sdk/commands/output.py", 513),
-        ("src/odoo_instance_sdk/internal/self_update.py", 822),
-        ("src/odoo_instance_sdk/internal/self_update.py", 823),
-        ("src/odoo_instance_sdk/internal/self_update.py", 824),
-        ("src/odoo_instance_sdk/internal/git_credential_helper.py", 31),
-        ("src/odoo_instance_sdk/internal/git_credential_helper.py", 32),
-        ("src/odoo_instance_sdk/internal/git_credential_helper.py", 44),
-        ("src/odoo_instance_sdk/internal/git_credential_helper.py", 45),
-        ("src/odoo_instance_sdk/internal/git_askpass.py", 72),
-        ("src/odoo_instance_sdk/resources/instance/identity.py", 508),
-        ("src/odoo_instance_sdk/internal/alternate_tool.py", 980),
-        ("src/odoo_instance_sdk/internal/alternate_tool.py", 982),
-        ("src/odoo_instance_sdk/internal/alternate_tool.py", 984),
-        ("src/odoo_instance_sdk/internal/alternate_tool.py", 990),
-        ("src/odoo_instance_sdk/internal/alternate_tool.py", 993),
-    }
-)
-
-
-OUTPUT_WRITE_REASONS: Final[dict[SourceLocation, str]] = {
-    ("src/odoo_instance_sdk/commands/output.py", 115): "in-memory Rich serialization boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 287): "shared Rich output boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 502): "shared JSON output boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 504): "shared TOON output boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 511): "shared diagnostic boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 513): "shared diagnostic boundary",
+# One reviewed exception per call. The expression includes the receiver and arguments.
+OutputWrite = tuple[str, str, str]  # module path, qualified scope, normalized call
+OUTPUT_WRITE_REASONS: Final[dict[OutputWrite, str]] = {
+    (
+        "src/odoo_instance_sdk/commands/backup.py",
+        "_emit_validation_failure",
+        "Console(stderr=True).print(_rich_validation(document), markup=False, soft_wrap=True)",
+    ): "shared Rich validation boundary. Remove only if validation gains a replacement centralized emitter.",
     (
         "src/odoo_instance_sdk/commands/cli_parts/callbacks.py",
-        563,
-    ): "documented logs JSONL transport",
+        "logs",
+        "sys.stdout.write(line)",
+    ): "documented `logs --follow` JSONL stream. Remove when that stream gets an explicit bounded transport.",
     (
         "src/odoo_instance_sdk/commands/cli_parts/callbacks.py",
-        564,
-    ): "documented logs JSONL transport",
+        "logs",
+        "sys.stdout.flush()",
+    ): "documented `logs --follow` JSONL stream. Remove when that stream gets an explicit bounded transport.",
     (
         "src/odoo_instance_sdk/commands/cli_parts/registration.py",
-        481,
-    ): "documented --version metadata flag transport",
-    ("src/odoo_instance_sdk/commands/backup.py", 355): "shared Rich output boundary",
+        "_version_callback",
+        "click.echo(f'odcli, version {_installed_version_with_vcs()}', color=ctx.color)",
+    ): "documented `--version` metadata flag transport. Remove only if `--version` gains a replacement centralized emitter.",
+    (
+        "src/odoo_instance_sdk/commands/output.py",
+        "render_rich_text",
+        "Console(file=output, color_system=None, force_terminal=False, width=width).print(renderable)",
+    ): "in-memory Rich serialization boundary. It writes only to an in-memory buffer and never to terminal output.",
+    (
+        "src/odoo_instance_sdk/commands/output.py",
+        "rich_print",
+        "Console().print(rendered, markup=False, soft_wrap=True, end=end)",
+    ): "shared Rich output boundary. Remove only if the output library gains a replacement emitter.",
+    (
+        "src/odoo_instance_sdk/commands/output.py",
+        "emit",
+        "click.echo(json.dumps(payload, ensure_ascii=False, indent=2))",
+    ): "shared JSON emitter. Remove only with a replacement centralized serializer.",
+    (
+        "src/odoo_instance_sdk/commands/output.py",
+        "emit",
+        "click.echo(_encode_toon_payload(payload))",
+    ): "shared TOON emitter. Remove only with a replacement centralized serializer.",
+    (
+        "src/odoo_instance_sdk/commands/output.py",
+        "emit",
+        "click.echo(sanitize_diagnostic(rendered), err=True)",
+    ): "shared diagnostic emitter. Remove only when diagnostics have another centralized stderr adapter.",
+    (
+        "src/odoo_instance_sdk/commands/output.py",
+        "emit",
+        "click.echo(sanitize_diagnostic(diagnostic), err=True)",
+    ): "shared diagnostic emitter. Remove only when diagnostics have another centralized stderr adapter.",
+    (
+        "src/odoo_instance_sdk/commands/plain_line.py",
+        "emit_plain_line",
+        "click.echo(line)",
+    ): "plain stdout for one description piped into `odcli git commit -`. Remove when that pipe uses the shared output boundary.",
+    (
+        "src/odoo_instance_sdk/internal/alternate_tool.py",
+        "main",
+        "print(json.dumps(_cli_manifest(args).to_json(), sort_keys=True))",
+    ): "shared alternate-tool JSON transport used by the canonical-interpreter bootstrap.",
+    (
+        "src/odoo_instance_sdk/internal/alternate_tool.py",
+        "main",
+        "print(json.dumps(list_alternate_tools(args.kind), sort_keys=True))",
+    ): "shared alternate-tool JSON transport used by the canonical-interpreter bootstrap.",
+    (
+        "src/odoo_instance_sdk/internal/alternate_tool.py",
+        "main",
+        "print(json.dumps(inspect_alternate_tool(identity(args.kind, args.identifier)), sort_keys=True))",
+    ): "shared alternate-tool JSON transport used by the canonical-interpreter bootstrap.",
+    (
+        "src/odoo_instance_sdk/internal/alternate_tool.py",
+        "main",
+        "print(json.dumps(_provenance(Path(sys.executable), dict(os.environ)), sort_keys=True))",
+    ): "shared alternate-tool JSON transport used by the canonical-interpreter bootstrap.",
+    (
+        "src/odoo_instance_sdk/internal/alternate_tool.py",
+        "main",
+        "print(json.dumps({'removed': True, 'kind': args.kind, 'identifier': args.identifier}))",
+    ): "shared alternate-tool JSON transport used by the canonical-interpreter bootstrap. Remove these entries only when lifecycle delegation has a centralized machine-output adapter.",
+    (
+        "src/odoo_instance_sdk/internal/git_askpass.py",
+        "main",
+        "print(value)",
+    ): "Git askpass child transport. The value is selected from the owner-only credential channel and is never emitted by the public SDK boundary.",
+    (
+        "src/odoo_instance_sdk/internal/git_credential_helper.py",
+        "main",
+        "print(f'username={login}')",
+    ): "Git credential protocol child transport.",
+    (
+        "src/odoo_instance_sdk/internal/git_credential_helper.py",
+        "main",
+        "print(f'password={token}')",
+    ): "Git credential protocol child transport.",
+    (
+        "src/odoo_instance_sdk/internal/git_credential_helper.py",
+        "main",
+        "print(f'username={credential.login}')",
+    ): "Git credential protocol child transport.",
+    (
+        "src/odoo_instance_sdk/internal/git_credential_helper.py",
+        "main",
+        "print(f'password={credential._token}')",
+    ): "Git credential protocol child transport.",
     (
         "src/odoo_instance_sdk/internal/self_update.py",
-        822,
-    ): "maintenance child JSON stdout transport",
+        "run_maintenance",
+        "sys.stdout.write(json.dumps(msgspec.to_builtins(result), indent=2, sort_keys=True))",
+    ): "maintenance child JSON stdout transport.",
     (
         "src/odoo_instance_sdk/internal/self_update.py",
-        823,
-    ): "maintenance child JSON stdout transport",
+        "run_maintenance",
+        "sys.stdout.write('\\n')",
+    ): "maintenance child JSON stdout transport.",
     (
         "src/odoo_instance_sdk/internal/self_update.py",
-        824,
-    ): "maintenance child JSON stdout transport",
+        "run_maintenance",
+        "sys.stdout.flush()",
+    ): "maintenance child JSON stdout transport.",
     (
-        "src/odoo_instance_sdk/internal/git_credential_helper.py",
-        31,
-    ): "Git credential protocol child transport",
-    (
-        "src/odoo_instance_sdk/internal/git_credential_helper.py",
-        32,
-    ): "Git credential protocol child transport",
-    (
-        "src/odoo_instance_sdk/internal/git_credential_helper.py",
-        44,
-    ): "Git credential protocol child transport",
-    (
-        "src/odoo_instance_sdk/internal/git_credential_helper.py",
-        45,
-    ): "Git credential protocol child transport",
-    ("src/odoo_instance_sdk/internal/git_askpass.py", 72): "Git askpass child transport",
-    (
-        "src/odoo_instance_sdk/resources/instance/identity.py",
-        508,
-    ): "lifecycle cleanup diagnostic transport",
-    ("src/odoo_instance_sdk/internal/alternate_tool.py", 980): "alternate lifecycle JSON transport",
-    ("src/odoo_instance_sdk/internal/alternate_tool.py", 982): "alternate lifecycle JSON transport",
-    ("src/odoo_instance_sdk/internal/alternate_tool.py", 984): "alternate lifecycle JSON transport",
-    ("src/odoo_instance_sdk/internal/alternate_tool.py", 990): "alternate lifecycle JSON transport",
-    ("src/odoo_instance_sdk/internal/alternate_tool.py", 993): "alternate lifecycle JSON transport",
+        "src/odoo_instance_sdk/resources/instance/foreground_runtime.py",
+        "clear_foreground_runtime",
+        "print(f'failed to clear environment runtime: {error}', file=sys.stderr)",
+    ): "lifecycle cleanup diagnostic transport. Remove when cleanup diagnostics have an explicit logger/diagnostic adapter without changing native cleanup behavior.",
 }
 
 
