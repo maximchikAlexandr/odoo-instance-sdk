@@ -22,7 +22,6 @@ from scripts import real_odoo_evidence as evidence  # noqa: E402
 from scripts.real_odoo_pins import E2E_PINS  # noqa: E402
 
 SPEC: Final[Path] = ROOT / "openspec/specs/real-odoo-e2e-verification/spec.md"
-MATRIX: Final[Path] = ROOT / "tests/integration/real_odoo/command-matrix.md"
 EVIDENCE_ID = re.compile(r"E2E-(?:SM|CP|FC|REC|SEC)-\d{2}")
 EVIDENCE_RANGE = re.compile(r"\b(E2E-(?:SM|CP|FC|REC|SEC)-)(\d{2})\.\.(\d{2})\b")
 SCENARIO = re.compile(r"^#### Scenario: (.+)$", re.MULTILINE)
@@ -410,12 +409,10 @@ def _junit_evidence_ids(root: ET.Element) -> frozenset[str]:
 
 
 def _static_contract() -> dict[str, object]:
-    from tests.integration.real_odoo.contracts import check_matrix_document, validate_leaf_metadata
+    from scripts.check_e2e_contract import command_matrix
     from tests.unit.test_cli_output_modes import PUBLIC_LEAF_CASES
 
-    validate_leaf_metadata(PUBLIC_LEAF_CASES)
-    check_matrix_document(str(MATRIX), PUBLIC_LEAF_CASES)
-    matrix_text = MATRIX.read_text(encoding="utf-8")
+    matrix_text = command_matrix()
     evidence_ids = _matrix_evidence_ids(matrix_text)
     scenario_names = SCENARIO.findall(SPEC.read_text(encoding="utf-8"))
     scenario_mapping_errors = _scenario_mapping_errors(scenario_names, SCENARIO_EVIDENCE)

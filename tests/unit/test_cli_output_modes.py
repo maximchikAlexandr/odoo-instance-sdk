@@ -113,7 +113,7 @@ from odoo_instance_sdk.models import (
 from odoo_instance_sdk.project import ProjectConfig
 from odoo_instance_sdk.resources.environment import EnvironmentDatabaseMode, EnvironmentState
 from odoo_instance_sdk.resources.postgres import PostgresCluster
-from tests.integration.real_odoo.contracts import validate_leaf_metadata
+from tests.integration.real_odoo.contracts import cli_leaf_paths, validate_leaf_metadata
 
 T = TypeVar("T")
 
@@ -1023,7 +1023,7 @@ PUBLIC_LEAF_CASES = tuple(_PUBLIC_LEAF_DATA)
 
 
 def test_cli_fixture_covers_registered_inventory_exactly() -> None:
-    assert {case.path for case in PUBLIC_LEAF_CASES} == _cli_leaf_paths(cli)
+    assert {case.path for case in PUBLIC_LEAF_CASES} == cli_leaf_paths(cli)
 
 
 def _matrix_environment() -> SimpleNamespace:
@@ -1046,26 +1046,16 @@ def _matrix_environment() -> SimpleNamespace:
     )
 
 
-def _cli_leaf_paths(command: click.Command, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
-    if not isinstance(command, click.Group):
-        return {prefix}
-    return {
-        leaf_path
-        for name, child in command.commands.items()
-        for leaf_path in _cli_leaf_paths(child, (*prefix, name))
-    }
-
-
 validate_leaf_metadata(
     PUBLIC_LEAF_CASES,
-    registered_paths=_cli_leaf_paths(cli),
+    registered_paths=cli_leaf_paths(cli),
 )
 
 
 def test_public_leaf_inventory_is_complete_and_classified() -> None:
     paths = [case.path for case in PUBLIC_LEAF_CASES]
     assert len(paths) == len(set(paths))
-    assert set(paths) == _cli_leaf_paths(cli)
+    assert set(paths) == cli_leaf_paths(cli)
     valid_classes = {
         "bounded-read-only",
         "process-previewable-read-only",

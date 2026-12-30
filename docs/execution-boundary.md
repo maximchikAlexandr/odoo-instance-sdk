@@ -274,56 +274,18 @@ siblings.
 
 ### Direct output writes
 
-The only production output allowlist is line-specific and each entry is
-documented by `OUTPUT_WRITE_REASONS`:
+Each entry in `OUTPUT_WRITE_REASONS` authorizes one call by module path,
+qualified scope and normalized expression, including its arguments. The AST
+check rejects missing, additional, changed and duplicate calls. Each approved
+call needs a reason. Line numbers are reported from the current source.
 
-- `src/odoo_instance_sdk/commands/cli_parts/callbacks.py:401-402` — documented
-  `logs --follow` JSONL stream; remove when that stream gets an explicit bounded
-  transport.
-- `src/odoo_instance_sdk/commands/cli_parts/registration.py:481` — documented
-  `--version` metadata flag transport; remove only if `--version` gains a
-  replacement centralized emitter.
-- `src/odoo_instance_sdk/commands/backup.py:355` — shared Rich validation
-  boundary; remove only if validation gains a replacement centralized emitter.
-- `src/odoo_instance_sdk/commands/output.py:115` — in-memory Rich serialization
-  boundary; it writes only to an in-memory buffer and never to terminal output.
-- `src/odoo_instance_sdk/commands/output.py:289` — shared Rich output
-  boundary; remove only if the output library gains a replacement emitter.
-- `src/odoo_instance_sdk/commands/output.py:506` — shared JSON emitter;
-  remove only with a replacement centralized serializer.
-- `src/odoo_instance_sdk/commands/output.py:508` — shared TOON emitter;
-  remove only with a replacement centralized serializer.
-- `src/odoo_instance_sdk/commands/output.py:515` — shared diagnostic emitter;
-  remove only when diagnostics have another centralized stderr adapter.
-- `src/odoo_instance_sdk/commands/output.py:517` — shared diagnostic emitter;
-  remove only when diagnostics have another centralized stderr adapter.
-- `src/odoo_instance_sdk/internal/self_update.py:822-824` — maintenance child
-  JSON stdout transport.
-- `src/odoo_instance_sdk/internal/git_credential_helper.py:31-32` — Git
-  credential protocol child transport.
-- `src/odoo_instance_sdk/internal/git_credential_helper.py:44-45` — Git
-  credential protocol child transport.
-- `src/odoo_instance_sdk/internal/git_askpass.py:72` — Git askpass child
-  transport; the value is selected from the owner-only credential channel and
-  is never emitted by the public SDK boundary.
-- `src/odoo_instance_sdk/resources/instance/foreground_runtime.py:40` — lifecycle cleanup
-  diagnostic transport; remove when cleanup diagnostics have an explicit
-  logger/diagnostic adapter without changing native cleanup behavior.
-- `src/odoo_instance_sdk/internal/alternate_tool.py:980` — shared
-  alternate-tool JSON transport used by the canonical-interpreter bootstrap.
-- `src/odoo_instance_sdk/internal/alternate_tool.py:982` — shared
-  alternate-tool JSON transport used by the canonical-interpreter bootstrap.
-- `src/odoo_instance_sdk/internal/alternate_tool.py:984` — shared
-  alternate-tool JSON transport used by the canonical-interpreter bootstrap.
-- `src/odoo_instance_sdk/internal/alternate_tool.py:990` — shared
-  alternate-tool JSON transport used by the canonical-interpreter bootstrap.
-- `src/odoo_instance_sdk/internal/alternate_tool.py:993` — shared
-  alternate-tool JSON transport used by the canonical-interpreter bootstrap;
-  remove these entries only when lifecycle delegation has a centralized
-  machine-output adapter.
-- `src/odoo_instance_sdk/commands/plain_line.py:10` — plain stdout for one
-  description piped into `odcli git commit -`; remove when that pipe uses the
-  shared output boundary.
+Run `uv run python scripts/check_e2e_contract.py --write` to generate
+`.artifacts/cli-contracts/output-writes.md` and
+`.artifacts/cli-contracts/command-matrix.md`. Run the same command without
+`--write` to check both files byte for byte. The offline CI job publishes
+them as `cli-contracts`. Edit the reviewed reasons, `PUBLIC_LEAF_CASES` or
+[scenario coverage](../tests/integration/real_odoo/scenario-coverage.md)
+when their respective contracts change. Keep generated files out of Git.
 
 ### Production type annotations
 

@@ -14,6 +14,8 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from odoo_instance_sdk.internal.proc import run as process_executor
 from tests.fixtures.architecture_inventory import (
     ALTERNATE_COORDINATOR_MECHANICS,
@@ -22,17 +24,19 @@ from tests.fixtures.architecture_inventory import (
     ALTERNATE_LIFECYCLE_MODULE,
     ALTERNATE_POLICY_SURFACES,
     DIRECT_HTTPX_USAGE,
-    DIRECT_OUTPUT_WRITES,
     DIRECT_SUBPROCESS_LAUNCHES,
     MODULE_LOCAL_SUBPROCESS_PATCHES,
-    OUTPUT_WRITE_REASONS,
     PUBLIC_PROCESS_METHODS,
+)
+from tests.fixtures.output_writes import (
+    discover_output_writes,
+    source_modules,
+    validate_output_writes,
 )
 
 _REPO_ROOT = Path(__file__).parents[2]
 _SOURCE_ROOT = _REPO_ROOT / "src" / "odoo_instance_sdk"
 _BUILD_BACKEND = _REPO_ROOT / "build_backend.py"
-_BUILD_SOURCES = tuple(sorted(_REPO_ROOT.glob("build_*.py")))
 _TEST_ROOT = _REPO_ROOT / "tests"
 _PATCH_LINE = re.compile(
     r"(?:monkeypatch\.setattr|patch\()[^\n]*(?:subprocess(?:\.(?:run|Popen)|,\s*['\"](?:run|Popen))|SubprocessComposeRunner[^\n]*['\"]run)",
@@ -47,20 +51,11 @@ def _format_locations(locations: set[tuple[str, int]]) -> str:
     return ", ".join(f"{path}:{line}" for path, line in sorted(locations))
 
 
-def _source_modules() -> list[tuple[Path, ast.Module]]:
-    modules = [
-        (path, ast.parse(path.read_text(encoding="utf-8")))
-        for path in sorted(_SOURCE_ROOT.rglob("*.py"))
-    ]
-    modules.extend((path, ast.parse(path.read_text(encoding="utf-8"))) for path in _BUILD_SOURCES)
-    return modules
-
-
 def _discover_subprocess_launches(
     modules: list[tuple[Path, ast.Module]] | None = None,
 ) -> set[tuple[str, int]]:
     locations: set[tuple[str, int]] = set()
-    for path, module in modules if modules is not None else _source_modules():
+    for path, module in modules if modules is not None else source_modules():
         if path.is_relative_to(_SOURCE_ROOT / "internal" / "proc"):
             continue
         for node in ast.walk(module):
@@ -71,46 +66,6 @@ def _discover_subprocess_launches(
             if not isinstance(node.func.value, ast.Name) or node.func.value.id != "subprocess":
                 continue
             if node.func.attr in {"run", "Popen"}:
-                locations.add(_location(path, node.lineno))
-    return locations
-
-
-def _output_call_name(node: ast.Call) -> str | None:
-    func = node.func
-    if isinstance(func, ast.Name) and func.id == "print":
-        return "print"
-    if (
-        isinstance(func, ast.Attribute)
-        and isinstance(func.value, ast.Name)
-        and func.value.id == "click"
-        and func.attr in {"echo", "secho"}
-    ):
-        return f"click.{func.attr}"
-    if (
-        isinstance(func, ast.Attribute)
-        and isinstance(func.value, ast.Attribute)
-        and isinstance(func.value.value, ast.Name)
-        and func.value.value.id == "sys"
-        and func.value.attr in {"stdout", "stderr"}
-        and func.attr in {"write", "flush"}
-    ):
-        return f"sys.{func.value.attr}.{func.attr}"
-    if (
-        isinstance(func, ast.Attribute)
-        and func.attr == "print"
-        and isinstance(func.value, ast.Call)
-        and isinstance(func.value.func, ast.Name)
-        and func.value.func.id == "Console"
-    ):
-        return "Console().print"
-    return None
-
-
-def _discover_output_writes() -> set[tuple[str, int]]:
-    locations: set[tuple[str, int]] = set()
-    for path, module in _source_modules():
-        for node in ast.walk(module):
-            if isinstance(node, ast.Call) and _output_call_name(node) is not None:
                 locations.add(_location(path, node.lineno))
     return locations
 
@@ -160,7 +115,7 @@ def _discover_imprecise_annotations(
     modules: list[tuple[Path, ast.Module]] | None = None,
 ) -> dict[str, frozenset[int]]:
     locations: dict[str, set[int]] = {}
-    for path, module in modules if modules is not None else _source_modules():
+    for path, module in modules if modules is not None else source_modules():
         for node in ast.walk(module):
             if any(
                 _annotation_contains_imprecise_type(annotation) for annotation in _annotations(node)
@@ -236,7 +191,7 @@ def _discover_type_escape_hatches() -> set[tuple[str, int]]:
     """Reject renamed top types and marker protocols in production annotations."""
 
     locations: set[tuple[str, int]] = set()
-    for path, module in _source_modules():
+    for path, module in source_modules():
         for node in ast.walk(module):
             if isinstance(node, ast.ClassDef) and _is_empty_protocol(node):
                 locations.add(_location(path, node.lineno))
@@ -264,7 +219,7 @@ def _discover_public_process_methods() -> dict[str, int]:  # noqa: C901
     calls: dict[str, set[str]] = {}
     direct: set[str] = set()
 
-    for path, module in _source_modules():
+    for path, module in source_modules():
         if path.is_relative_to(_SOURCE_ROOT / "internal" / "proc"):
             continue
 
@@ -326,7 +281,7 @@ def _is_httpx_reference(node: ast.AST) -> bool:
 
 def _discover_direct_httpx_usage() -> set[tuple[str, int]]:
     locations: set[tuple[str, int]] = set()
-    for path, module in _source_modules():
+    for path, module in source_modules():
         for node in ast.walk(module):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -353,7 +308,7 @@ def _discover_server_proxy_in_src() -> set[tuple[str, int]]:
 def _discover_httpx_imports_outside_transport() -> set[tuple[str, int]]:
     locations: set[tuple[str, int]] = set()
     transport_root = _SOURCE_ROOT / "internal" / "transport"
-    for path, module in _source_modules():
+    for path, module in source_modules():
         if path.is_relative_to(transport_root):
             continue
         for node in ast.walk(module):
@@ -406,9 +361,42 @@ def test_root_build_backend_is_in_process_and_annotation_inventory() -> None:
 
 
 def test_direct_output_inventory_is_exact() -> None:
-    assert _discover_output_writes() == DIRECT_OUTPUT_WRITES
-    assert set(OUTPUT_WRITE_REASONS) == DIRECT_OUTPUT_WRITES
-    assert all(reason.strip() for reason in OUTPUT_WRITE_REASONS.values())
+    validate_output_writes(discover_output_writes(source_modules()))
+
+
+def test_output_identity_survives_line_and_format_changes() -> None:
+    expected = {("build_backend.py", "Service.run.emit", "click.echo(value)"): "example"}
+    tree = ast.parse("""
+class Service:
+    async def run(self):
+        def emit():
+            # Moving or wrapping a call should only affect the diagnostic.
+            click.echo(
+                value
+            )
+""")
+    findings = discover_output_writes([(_BUILD_BACKEND, tree)])
+    assert findings == [(next(iter(expected)), 6)]
+    validate_output_writes(findings, expected)
+
+
+@pytest.mark.parametrize(
+    ("body", "reason", "error"),
+    [
+        ("pass", "example", "missing=.*emit"),
+        ("print(value)", "", "undocumented=.*emit"),
+        ("print(value); print(value)", "example", "build_backend.py:2"),
+        ("print(value)\n    print(value)", "example", "build_backend.py:3"),
+        ("print(other)", "example", "build_backend.py:2"),
+        ("click.echo(value)", "example", "build_backend.py:2"),
+        ("def nested(): print(value)", "example", "emit.nested"),
+    ],
+)
+def test_output_drift_fails_closed(body: str, reason: str, error: str) -> None:
+    tree = ast.parse(f"def emit():\n    {body}")
+    findings = discover_output_writes([(_BUILD_BACKEND, tree)])
+    with pytest.raises(ValueError, match=error):
+        validate_output_writes(findings, {("build_backend.py", "emit", "print(value)"): reason})
 
 
 def test_production_imprecise_annotation_inventory_is_exact() -> None:
@@ -494,8 +482,9 @@ def test_public_process_method_inventory_is_exact() -> None:
     assert _discover_public_process_methods() == expected
 
 
-def test_inventory_entries_are_line_specific_and_exist() -> None:
-    for relative_path, line in DIRECT_SUBPROCESS_LAUNCHES | DIRECT_OUTPUT_WRITES:
+def test_launch_and_output_locations_exist() -> None:
+    writes = {(key[0], line) for key, line in discover_output_writes(source_modules())}
+    for relative_path, line in DIRECT_SUBPROCESS_LAUNCHES | writes:
         source_lines = (_REPO_ROOT / relative_path).read_text(encoding="utf-8").splitlines()
         assert 0 < line <= len(source_lines), f"invalid inventory location: {relative_path}:{line}"
 

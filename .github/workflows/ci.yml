@@ -77,6 +77,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --frozen --group test --all-packages
+      - run: uv run python scripts/check_e2e_contract.py --write
+      - run: uv run python scripts/check_e2e_contract.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cli-contracts
+          path: |
+            .artifacts/cli-contracts/command-matrix.md
+            .artifacts/cli-contracts/output-writes.md
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
       - run: make test
       - run: uv run pytest -q -o addopts='' packages/odcli-multica/tests packages/odcli-openspec/tests
       - uses: actions/upload-artifact@v4
