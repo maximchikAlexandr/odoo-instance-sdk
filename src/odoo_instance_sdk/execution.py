@@ -175,6 +175,44 @@ def canonical_plan_bytes(plan: ExecutionPlan, *, secrets: Sequence[str] = ()) ->
     ).encode("utf-8")
 
 
+T = TypeVar("T")
+
+
+def action_sequence_command(
+    steps: Sequence[ActionStep],
+    effects: Sequence[Callable[[], None]],
+    result: Callable[[], T],
+) -> Command[T]:
+    """Capture ordered in-process actions and run those same effects on ``run``."""
+    if len(steps) != len(effects):
+        raise PlanValidationError("each action requires one effect")
+    prepared = tuple(
+        PreparedAction(
+            step_id=step.step_id,
+            action=step.action,
+            description=step.description,
+            details=cast("PrivateJsonValue", step.details),
+            read_only=step.read_only,
+            mutating=step.mutating,
+        )
+        for step in steps
+    )
+    frozen_effects = tuple(effects)
+
+    def callback(context: RunContext[T]) -> T:
+        for step, effect in zip(steps, frozen_effects, strict=True):
+            context.action(step.step_id)
+            effect()
+            context.complete_action(step.step_id)
+        return result()
+
+    return Command.create(
+        ExecutionPlan(steps=tuple(steps)).with_fingerprint(),
+        callback,
+        prepared,
+    )
+
+
 def fingerprint_plan(plan: ExecutionPlan, *, secrets: Sequence[str] = ()) -> str:
     """Hash only canonical redacted plan data, excluding ``fingerprint`` itself."""
 
@@ -212,7 +250,6 @@ def action_command(
     )
 
 
-T = TypeVar("T")
 R = TypeVar("R")
 
 
@@ -541,6 +578,8 @@ __all__ = [
     "SemanticPlanObservation",
     "StalePlanError",
     "UnplannedStepError",
+    "action_command",
+    "action_sequence_command",
     "canonical_plan_bytes",
     "canonical_plan_projection",
     "continue_command",
