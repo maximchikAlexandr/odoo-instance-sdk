@@ -5,35 +5,39 @@ from __future__ import annotations
 import importlib
 import re
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import Any, Final, Literal
+
+import click
 
 E2EDisposition = Literal["critical", "focused", "smoke", "not-applicable"]
 E2E_DISPOSITIONS = frozenset({"critical", "focused", "smoke", "not-applicable"})
 _EVIDENCE_ID = re.compile(r"E2E-(?:SM|CP|FC|REC|SEC)-\d{2}\Z")
 
+# Insert new SDK entries alphabetically to keep unrelated edits apart.
 _CLASS_MODULES: Final[dict[str, str]] = {
-    "OdooInstance": "odoo_instance_sdk.resources.instance",
-    "EnvironmentResource": "odoo_instance_sdk.resources.environment",
-    "EnvironmentMonitor": "odoo_instance_sdk.resources.monitor",
     "BackupResource": "odoo_instance_sdk.resources.backup",
     "DatabaseResource": "odoo_instance_sdk.resources.database",
+    "EnvironmentMonitor": "odoo_instance_sdk.resources.monitor",
+    "EnvironmentResource": "odoo_instance_sdk.resources.environment",
+    "GitResource": "odoo_instance_sdk.resources.git",
     "ModuleResource": "odoo_instance_sdk.resources.module",
+    "OdooInstance": "odoo_instance_sdk.resources.instance",
     "PostgresCluster": "odoo_instance_sdk.resources.postgres",
     "ProjectResource": "odoo_instance_sdk.resources.project",
-    "GitResource": "odoo_instance_sdk.resources.git",
 }
 
 _FUNCTION_MODULES: Final[tuple[str, ...]] = (
-    "odoo_instance_sdk.cli",
-    "odoo_instance_sdk.project_init",
     "odoo_instance_sdk.bug_report",
+    "odoo_instance_sdk.cli",
     "odoo_instance_sdk.internal.automation",
-    "odoo_instance_sdk.resources.testing",
-    "odoo_instance_sdk.resources.deps",
-    "odoo_instance_sdk.resources.publication",
-    "odoo_instance_sdk.resources.monitor",
     "odoo_instance_sdk.internal.doctor",
     "odoo_instance_sdk.internal.self_update",
+    "odoo_instance_sdk.project_init",
+    "odoo_instance_sdk.resources.deps",
+    "odoo_instance_sdk.resources.monitor",
+    "odoo_instance_sdk.resources.publication",
+    "odoo_instance_sdk.resources.testing",
 )
 
 
@@ -74,6 +78,16 @@ def _validate_sdk_boundary(case: Any) -> None:
         _resolve_sdk_primitive(str(case.sdk_primitive))
     if has_cli_only and not str(case.cli_only_reason).strip():
         raise ContractError(f"empty cli_only_reason for {' '.join(case.path)}")
+
+
+def cli_leaf_paths(command: click.Command, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
+    if not isinstance(command, click.Group):
+        return {prefix}
+    return {
+        leaf_path
+        for name, child in command.commands.items()
+        for leaf_path in cli_leaf_paths(child, (*prefix, name))
+    }
 
 
 def validate_leaf_metadata(
@@ -119,17 +133,13 @@ def matrix_row(case: Any) -> str:
 _MATRIX_PREFIX = "# Public CLI traceability matrix\n\n"
 CANONICAL_INVENTORY_BASE = "af9e1b3e8d127145b9488f11ec79519f9442db46"
 ORIGINAL_AUDIT_BASE = "0ff164636617c03a51277055af45cef009277368"
-CANONICAL_LEAF_COUNT = 75
+_SCENARIOS = Path(__file__).with_name("scenario-coverage.md")
 _MATRIX_PROVENANCE = (
-    "This is a reviewed projection of "
-    "`tests/unit/test_cli_output_modes.py::PUBLIC_LEAF_CASES` at "
-    f"canonical-inventory base `{CANONICAL_INVENTORY_BASE}`; the original "
-    f"full-change audit base remains `{ORIGINAL_AUDIT_BASE}`. It is not a source "
-    "registry. Implementation adds the disposition and evidence fields to each "
-    "existing `PublicLeafCase`; the generator SHALL emit this exact provenance, "
-    "rewrite the complete 75-row table, and fail the check on any byte drift. "
-    "`smoke` means covered in PR smoke and full; `critical` means the full "
-    "critical path; `focused` means a full-tier case around the critical path; "
+    "Generated from `tests/unit/test_cli_output_modes.py::PUBLIC_LEAF_CASES` at "
+    f"canonical-inventory base `{CANONICAL_INVENTORY_BASE}`. The original "
+    f"full-change audit base remains `{ORIGINAL_AUDIT_BASE}`. "
+    "`smoke` covers PR smoke and full runs. `critical` covers the full critical path. "
+    "`focused` covers a full-tier case around that path. "
     "`not-applicable` requires the recorded reason."
 )
 _MATRIX_HEADER = (
@@ -138,29 +148,12 @@ _MATRIX_HEADER = (
 )
 
 
-def render_matrix_table(cases: Sequence[Any]) -> str:
-    """Return the reviewed projection table without a second leaf registry."""
-    validate_leaf_metadata(cases)
-    return "\n".join((_MATRIX_HEADER, *(matrix_row(case) for case in cases)))
-
-
-def render_matrix_document(existing: str, cases: Sequence[Any]) -> str:
-    """Replace only the generated table, preserving reviewed scenario prose."""
-    if len(cases) != CANONICAL_LEAF_COUNT:
-        raise ContractError(f"expected {CANONICAL_LEAF_COUNT} canonical leaves")
-    marker = "\n## Scenario coverage\n"
-    if marker not in existing:
+def render_matrix_document(cases: Sequence[Any], command: click.Command) -> str:
+    """Project the exact public Click tree in reviewed inventory order."""
+    rows = validate_leaf_metadata(cases, registered_paths=cli_leaf_paths(command))
+    scenarios = _SCENARIOS.read_text(encoding="utf-8")
+    header, _, body = scenarios.partition("\n")
+    if header != "## Scenario coverage" or not body.strip():
         raise ContractError("command matrix is missing its scenario coverage section")
-    tail = existing[existing.index(marker) :]
-    return _MATRIX_PREFIX + _MATRIX_PROVENANCE + "\n\n" + render_matrix_table(cases) + "\n" + tail
-
-
-def check_matrix_document(path: str, cases: Sequence[Any]) -> None:
-    """Validate the complete byte-equal generated matrix."""
-    from pathlib import Path
-
-    matrix_path = Path(path)
-    actual = matrix_path.read_text(encoding="utf-8")
-    expected = render_matrix_document(actual, cases)
-    if actual != expected:
-        raise ContractError(f"stale generated command matrix: {matrix_path}")
+    table = "\n".join((_MATRIX_HEADER, *(matrix_row(case) for case in rows)))
+    return _MATRIX_PREFIX + _MATRIX_PROVENANCE + "\n\n" + table + "\n\n" + scenarios
