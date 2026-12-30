@@ -282,10 +282,15 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
     target = explicit_env if explicit else project_env
     original = target.stat()
     original_identity = original.st_dev, original.st_ino
-    displaced = target.with_name(f"{target.name}.displaced")
+    replacement = tmp_path / "replacement.env"
+    replacement.write_text("ODCLI_GITLAB_TOKEN_ALICE=attacker-token\n", encoding="utf-8")
+    replacement.chmod(0o600)
+    prepared_replacement = replacement.stat()
+    replacement_identity = prepared_replacement.st_dev, prepared_replacement.st_ino
+    assert replacement_identity != original_identity
+    displaced = tmp_path / "displaced-env"
     original_open = os.open
     swapped = False
-    replacement_identity: tuple[int, int] | None = None
 
     def replace_before_open(
         path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
@@ -294,16 +299,15 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
         *,
         dir_fd: int | None = None,
     ) -> int:
-        nonlocal replacement_identity, swapped
+        nonlocal swapped
         if path == target and dir_fd is None and not swapped:
-            target.replace(displaced)
+            target.rename(displaced)
             held_inode = displaced.stat()
             assert (held_inode.st_dev, held_inode.st_ino) == original_identity
-            target.write_text("ODCLI_GITLAB_TOKEN_ALICE=attacker-token\n", encoding="utf-8")
-            target.chmod(0o600)
-            replacement = target.stat()
-            replacement_identity = replacement.st_dev, replacement.st_ino
-            assert replacement.st_ino != displaced.stat().st_ino
+            os.replace(replacement, target)
+            current_replacement = target.stat()
+            assert (current_replacement.st_dev, current_replacement.st_ino) == replacement_identity
+            assert (current_replacement.st_dev, current_replacement.st_ino) != original_identity
             swapped = True
         return original_open(path, flags, mode, dir_fd=dir_fd)
 
@@ -314,7 +318,6 @@ def test_dotenv_loader_detects_inode_swap_without_nofollow(
         load_environment_file(target)
 
     assert swapped
-    assert replacement_identity is not None
     assert replacement_identity != original_identity
     assert "attacker-token" not in str(failure.value)
 
