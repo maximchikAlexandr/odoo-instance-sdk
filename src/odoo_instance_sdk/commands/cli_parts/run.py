@@ -9,7 +9,7 @@ from typing import TypeVar, cast
 
 import rich_click as click
 
-from odoo_instance_sdk.commands.cli_parts.registration import _RunCommand, cli
+from odoo_instance_sdk.commands.cli_parts.registration import _RUN_HELP, _RunCommand, cli
 from odoo_instance_sdk.commands.context import CliContext, pass_cli_context
 from odoo_instance_sdk.commands.output import (
     JsonObject,
@@ -78,7 +78,7 @@ def _with_project_http_port_action(
 
 @cli.command(
     cls=_RunCommand,
-    help="Native Odoo arguments must follow a literal `--` delimiter.",
+    help=_RUN_HELP,
     short_help="Start resolved Odoo in the foreground or detached.",
 )
 @click.option(

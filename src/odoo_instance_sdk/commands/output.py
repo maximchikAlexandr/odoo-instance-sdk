@@ -24,7 +24,6 @@ from rich import box
 from rich.console import Console, RenderableType
 from rich.table import Table
 
-from odoo_instance_sdk.execution import action_command
 from odoo_instance_sdk.internal.output_fields import (
     current_field_schema,
     current_field_selection,
@@ -39,7 +38,6 @@ else:
     import rich_click as click
 from toon import encode, encoders as toon_encoders
 
-from odoo_instance_sdk.internal.dbprep.source import DatabasePreparationFailureContext
 from odoo_instance_sdk.internal.output_rich import rich_plan_projection as _rich_plan_projection
 from odoo_instance_sdk.internal.sanitize import sanitize_last_error, sanitize_terminal_text
 from odoo_instance_sdk.models.backup import PostgresClusterState
@@ -48,17 +46,18 @@ if TYPE_CHECKING:
     from toon.types import Depth, JsonArray, ResolvedEncodeOptions
     from toon.writer import LineWriter
 
-    from odoo_instance_sdk.execution import ExecutionPlan, JsonValue
+    from odoo_instance_sdk.execution import Command, ExecutionPlan, JsonValue, action_command
     from odoo_instance_sdk.internal.proc import StepEvent, StepObserver
 
 
-def __getattr__(name: str) -> TypeAliasType:
-    """Resolve the canonical JSON alias only when a caller explicitly imports it."""
-    if name == "JsonValue":
-        from odoo_instance_sdk.execution import JsonValue
+def __getattr__[T](name: str) -> TypeAliasType | Callable[[str, Callable[[], T]], Command[T]]:
+    """Load execution exports only when a caller requests them."""
+    if name in {"JsonValue", "action_command"}:
+        from odoo_instance_sdk.execution import JsonValue, action_command
 
-        globals()[name] = JsonValue
-        return JsonValue
+        value = JsonValue if name == "JsonValue" else action_command
+        globals()[name] = value
+        return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -233,7 +232,9 @@ def model_to_dict(value: msgspec.Struct) -> JsonObject:
 
 def _failure_context(error: BaseException | None) -> JsonObject:
     """Project only the typed, secret-free retained-artifact context."""
-    context = getattr(error, "failure_context", None) if error is not None else None
+    if (context := getattr(error, "failure_context", None)) is None:
+        return {}
+    from odoo_instance_sdk.internal.dbprep.source import DatabasePreparationFailureContext
     from odoo_instance_sdk.internal.dbreplace.planning import CopyReplacementFailureContext
     from odoo_instance_sdk.internal.pg.drop import DatabaseDropFailureContext
 

@@ -46,16 +46,16 @@ DIRECT_SUBPROCESS_LAUNCHES: Final[frozenset[SourceLocation]] = frozenset({})
 
 DIRECT_OUTPUT_WRITES: Final[frozenset[SourceLocation]] = frozenset(
     {
-        ("src/odoo_instance_sdk/commands/cli_parts/callbacks.py", 400),
         ("src/odoo_instance_sdk/commands/cli_parts/callbacks.py", 401),
-        ("src/odoo_instance_sdk/commands/cli_parts/registration.py", 480),
+        ("src/odoo_instance_sdk/commands/cli_parts/callbacks.py", 402),
+        ("src/odoo_instance_sdk/commands/cli_parts/registration.py", 481),
         ("src/odoo_instance_sdk/commands/backup.py", 355),
-        ("src/odoo_instance_sdk/commands/output.py", 116),
-        ("src/odoo_instance_sdk/commands/output.py", 288),
-        ("src/odoo_instance_sdk/commands/output.py", 505),
-        ("src/odoo_instance_sdk/commands/output.py", 507),
-        ("src/odoo_instance_sdk/commands/output.py", 514),
-        ("src/odoo_instance_sdk/commands/output.py", 516),
+        ("src/odoo_instance_sdk/commands/output.py", 115),
+        ("src/odoo_instance_sdk/commands/output.py", 289),
+        ("src/odoo_instance_sdk/commands/output.py", 506),
+        ("src/odoo_instance_sdk/commands/output.py", 508),
+        ("src/odoo_instance_sdk/commands/output.py", 515),
+        ("src/odoo_instance_sdk/commands/output.py", 517),
         ("src/odoo_instance_sdk/internal/self_update.py", 822),
         ("src/odoo_instance_sdk/internal/self_update.py", 823),
         ("src/odoo_instance_sdk/internal/self_update.py", 824),
@@ -75,23 +75,23 @@ DIRECT_OUTPUT_WRITES: Final[frozenset[SourceLocation]] = frozenset(
 
 
 OUTPUT_WRITE_REASONS: Final[dict[SourceLocation, str]] = {
-    ("src/odoo_instance_sdk/commands/output.py", 116): "in-memory Rich serialization boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 288): "shared Rich output boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 505): "shared JSON output boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 507): "shared TOON output boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 514): "shared diagnostic boundary",
-    ("src/odoo_instance_sdk/commands/output.py", 516): "shared diagnostic boundary",
-    (
-        "src/odoo_instance_sdk/commands/cli_parts/callbacks.py",
-        400,
-    ): "documented logs JSONL transport",
+    ("src/odoo_instance_sdk/commands/output.py", 115): "in-memory Rich serialization boundary",
+    ("src/odoo_instance_sdk/commands/output.py", 289): "shared Rich output boundary",
+    ("src/odoo_instance_sdk/commands/output.py", 506): "shared JSON output boundary",
+    ("src/odoo_instance_sdk/commands/output.py", 508): "shared TOON output boundary",
+    ("src/odoo_instance_sdk/commands/output.py", 515): "shared diagnostic boundary",
+    ("src/odoo_instance_sdk/commands/output.py", 517): "shared diagnostic boundary",
     (
         "src/odoo_instance_sdk/commands/cli_parts/callbacks.py",
         401,
     ): "documented logs JSONL transport",
     (
+        "src/odoo_instance_sdk/commands/cli_parts/callbacks.py",
+        402,
+    ): "documented logs JSONL transport",
+    (
         "src/odoo_instance_sdk/commands/cli_parts/registration.py",
-        480,
+        481,
     ): "documented --version metadata flag transport",
     ("src/odoo_instance_sdk/commands/backup.py", 355): "shared Rich output boundary",
     (
