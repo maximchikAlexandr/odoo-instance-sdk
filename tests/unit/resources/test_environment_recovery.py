@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 from msgspec.structs import replace
 
-from odoo_instance_sdk.exceptions import ConfigError, InstanceConfigurationError
+from odoo_instance_sdk.exceptions import BackupCatalogError, ConfigError, InstanceConfigurationError
+from odoo_instance_sdk.internal.applied_settings import LEGACY_UNKNOWN_APPLIED_SETTINGS_JSON
 from odoo_instance_sdk.internal.proc import ProcessResult, RecordingExecutor
 from odoo_instance_sdk.internal.repo_key import repo_key
 from odoo_instance_sdk.models.backup import (
@@ -185,6 +186,60 @@ def test_recovery_preview_failure_and_repeat_preserve_database(recovery_setup, p
     assert not any("drop" in s.step_id for s in executor.executed)
     with pytest.raises(ConfigError, match="snapshot changed"):
         command.run()
+
+
+def test_finalize_recovery_rejects_missing_journal_without_mutating_environment(recovery_setup):
+    _resource, env, cat, _executor, _cfg = recovery_setup
+    environment_id = str(env.id)
+    cat._conn.execute(
+        "DELETE FROM environment_copy_journal WHERE environment_id=?", (environment_id,)
+    )
+    cat._conn.commit()
+    events_before = cat._conn.execute(
+        "SELECT COUNT(*) FROM environment_events WHERE environment_id=?", (environment_id,)
+    ).fetchone()[0]
+
+    with pytest.raises(BackupCatalogError, match="COPY recovery journal changed"):
+        cat._finalize_environment_recovery(
+            environment_id,
+            LEGACY_UNKNOWN_APPLIED_SETTINGS_JSON,
+            "{}",
+            expected_state=env.state.value,
+        )
+
+    assert cat.get_environment(environment_id)["state"] == "cleanup_failed"
+    assert cat.get_copy_journal(environment_id) is None
+    assert (
+        cat._conn.execute(
+            "SELECT COUNT(*) FROM environment_events WHERE environment_id=?", (environment_id,)
+        ).fetchone()[0]
+        == events_before
+    )
+
+
+def test_finalize_recovery_rejects_stale_registration_without_mutating_environment(recovery_setup):
+    _resource, env, cat, _executor, _cfg = recovery_setup
+    environment_id = str(env.id)
+    events_before = cat._conn.execute(
+        "SELECT COUNT(*) FROM environment_events WHERE environment_id=?", (environment_id,)
+    ).fetchone()[0]
+
+    with pytest.raises(BackupCatalogError, match="COPY recovery registration changed"):
+        cat._finalize_environment_recovery(
+            environment_id,
+            LEGACY_UNKNOWN_APPLIED_SETTINGS_JSON,
+            "{}",
+            expected_state="ready",
+        )
+
+    assert cat.get_environment(environment_id)["state"] == "cleanup_failed"
+    assert cat.get_copy_journal(environment_id)["stage"] == CopyJournalStage.RESTORE_PENDING.value
+    assert (
+        cat._conn.execute(
+            "SELECT COUNT(*) FROM environment_events WHERE environment_id=?", (environment_id,)
+        ).fetchone()[0]
+        == events_before
+    )
 
 
 @pytest.mark.parametrize(
