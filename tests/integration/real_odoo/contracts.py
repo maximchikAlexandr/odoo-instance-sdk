@@ -87,11 +87,15 @@ def _validate_sdk_boundary(case: Any) -> None:
 def cli_leaf_paths(command: click.Command, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
     if not isinstance(command, click.Group):
         return {prefix}
-    return {
+    paths = {
         leaf_path
         for name, child in command.commands.items()
         for leaf_path in cli_leaf_paths(child, (*prefix, name))
     }
+    # Bare monitor delegates to monitor start. Bare logs has its own transport.
+    if prefix and command.invoke_without_command and prefix != ("monitor",):
+        paths.add(prefix)
+    return paths
 
 
 def validate_leaf_metadata(

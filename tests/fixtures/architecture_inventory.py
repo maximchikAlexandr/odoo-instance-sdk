@@ -52,20 +52,35 @@ OUTPUT_WRITE_REASONS: Final[dict[OutputWrite, str]] = {
         "Console(stderr=True).print(_rich_validation(document), markup=False, soft_wrap=True)",
     ): "shared Rich validation boundary. Remove only if validation gains a replacement centralized emitter.",
     (
-        "src/odoo_instance_sdk/commands/cli_parts/callbacks.py",
-        "logs",
-        "sys.stdout.write(line)",
-    ): "documented `logs --follow` JSONL stream. Remove when that stream gets an explicit bounded transport.",
-    (
-        "src/odoo_instance_sdk/commands/cli_parts/callbacks.py",
-        "logs",
-        "sys.stdout.flush()",
-    ): "documented `logs --follow` JSONL stream. Remove when that stream gets an explicit bounded transport.",
-    (
         "src/odoo_instance_sdk/commands/cli_parts/registration.py",
         "_version_callback",
         "click.echo(f'odcli, version {_installed_version_with_vcs()}', color=ctx.color)",
     ): "documented `--version` metadata flag transport. Remove only if `--version` gains a replacement centralized emitter.",
+    (
+        "src/odoo_instance_sdk/commands/logs.py",
+        "register_log_commands.logs",
+        "sys.stdout.write(line)",
+    ): "Raw logs stream. Remove when the stream has a bounded transport.",
+    (
+        "src/odoo_instance_sdk/commands/logs.py",
+        "register_log_commands.logs",
+        "sys.stdout.flush()",
+    ): "Raw logs stream. Remove when the stream has a bounded transport.",
+    (
+        "src/odoo_instance_sdk/commands/logs.py",
+        "register_log_commands.cursor",
+        "click.echo(value.cursor)",
+    ): "Cursor token for shell substitution. Remove when the shared emitter supports a bare token.",
+    (
+        "src/odoo_instance_sdk/commands/logs.py",
+        "_jsonl",
+        "sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + '\\n')",
+    ): "Structured logs search JSONL stream. Remove when the stream has a bounded transport.",
+    (
+        "src/odoo_instance_sdk/commands/logs.py",
+        "_jsonl",
+        "sys.stdout.flush()",
+    ): "Structured logs search JSONL stream. Remove when the stream has a bounded transport.",
     (
         "src/odoo_instance_sdk/commands/output.py",
         "render_rich_text",

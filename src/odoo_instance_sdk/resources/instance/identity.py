@@ -16,6 +16,7 @@ from odoo_instance_sdk.exceptions import (
     LockConflictError,
 )
 from odoo_instance_sdk.internal.locks import exclusive_lock, shared_lock
+from odoo_instance_sdk.internal.logs.launch import ForegroundRun
 from odoo_instance_sdk.internal.proc import (
     PreparedAction,
     PreparedStep,
@@ -27,9 +28,7 @@ from odoo_instance_sdk.internal.proc import (
     terminate,
     wait_foreground,
 )
-from odoo_instance_sdk.internal.process_env import (
-    captured_child_environment,
-)
+from odoo_instance_sdk.internal.process_env import captured_child_environment
 from odoo_instance_sdk.internal.server import (
     _write_secret_config,
     cleanup_secret_config,
@@ -46,11 +45,7 @@ from odoo_instance_sdk.internal.supervisor_runtime import (
     skip_launch,
     windows_unsupported,
 )
-from odoo_instance_sdk.models import (
-    CommandResult,
-    OdooProcess,
-    StartConfig,
-)
+from odoo_instance_sdk.models import CommandResult, OdooProcess, StartConfig
 from odoo_instance_sdk.resources.database import DatabaseResource
 from odoo_instance_sdk.resources.instance.auxiliary_restore import (
     _assert_http_port_free,
@@ -84,9 +79,7 @@ from odoo_instance_sdk.resources.instance.runtime import (
 if TYPE_CHECKING:
     from odoo_instance_sdk.client import OdooClient
     from odoo_instance_sdk.config import InstanceConfig
-    from odoo_instance_sdk.execution import (
-        Command,
-    )
+    from odoo_instance_sdk.execution import Command
     from odoo_instance_sdk.internal.proc import PrivateJsonValue, RunContext
     from odoo_instance_sdk.resources.git import GitResource
     from odoo_instance_sdk.resources.inspector import OdooInspector
@@ -354,9 +347,10 @@ class _IdentityMixin:
         )
         secrets = (*secrets, *_child_secret_values(self.config.project_environment, env))
         executable_prefix = self._executable_prefix()
+        logs = ForegroundRun.bind(cast("OdooInstance", self))
         step = PreparedStep(
             step_id="instance.foreground",
-            argv=(*executable_prefix, *cli_args, *validated_args),
+            argv=(*executable_prefix, *cli_args, *logs.argv, *validated_args),
             cwd=None if resolved_cwd is None else str(resolved_cwd),
             environment=environment_overrides,
             environment_snapshot=environment_snapshot,
@@ -371,7 +365,7 @@ class _IdentityMixin:
         from odoo_instance_sdk.internal.dbprep import bootstrap
 
         bootstrap_plan = bootstrap.project_bootstrap_tmp_plan(cast("OdooInstance", self))
-        prepared_steps: tuple[PreparedStep | PreparedAction, ...] = (
+        prepared_steps: tuple[PreparedStep | PreparedAction, ...] = logs.prefix(
             *dependency_steps,
             *(bootstrap_plan.execution_steps if bootstrap_plan is not None else ()),
             step,
@@ -440,6 +434,7 @@ class _IdentityMixin:
                     if secret_path is not None:
                         _write_secret_config(snapshot, secret_path)
                         secret_created = True
+                    logs.open(context)
                     try:
                         if (
                             unix_owned
@@ -470,6 +465,7 @@ class _IdentityMixin:
                                 len(executable_prefix),
                                 context=context,
                             )
+                        logs.record(pid)
                         if unix_owned and production_executor(process_executor):
                             finish_launch(context)
                     except BaseException:
@@ -487,16 +483,15 @@ class _IdentityMixin:
                 # The wait must NOT hold the shared artifact lock; a parallel
                 # ``stop`` reads the persisted runtime identity under the
                 # exclusive lock and terminates the registered runtime.
-                from odoo_instance_sdk.internal.server import wait_foreground_process
-
                 if unix_owned and production_executor(process_executor):
                     exit_code = follow_program(context)
+                    logs.exit_code = exit_code
                     client_detached = exit_code == 130
                     return exit_code
                 if handle is None:  # pragma: no cover - re-raised above
                     raise RuntimeError("foreground spawn produced no handle")
                 try:
-                    return wait_foreground_process(handle)
+                    return logs.wait(handle)
                 except BaseException:
                     with contextlib.suppress(BaseException):
                         terminate(
@@ -515,6 +510,7 @@ class _IdentityMixin:
                 while cleanup_deadline is not None:
                     try:
                         with self._artifact_lock():
+                            logs.close()
                             self._clear_runtime_identity()
                             if secret_created:
                                 cleanup_secret_config(secret_path)
