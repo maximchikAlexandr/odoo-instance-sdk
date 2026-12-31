@@ -26,6 +26,7 @@ _CLASS_MODULES: Final[dict[str, str]] = {
     "OdooInspector": "odoo_instance_sdk.resources.inspector",
     "PostgresCluster": "odoo_instance_sdk.resources.postgres",
     "ProjectResource": "odoo_instance_sdk.resources.project",
+    "ScaffoldResource": "odoo_instance_sdk.resources.scaffold",
 }
 
 _FUNCTION_MODULES: Final[tuple[str, ...]] = (
@@ -39,6 +40,7 @@ _FUNCTION_MODULES: Final[tuple[str, ...]] = (
     "odoo_instance_sdk.resources.monitor",
     "odoo_instance_sdk.resources.publication",
     "odoo_instance_sdk.resources.testing",
+    "odoo_instance_sdk.scaffold_config",
 )
 
 
