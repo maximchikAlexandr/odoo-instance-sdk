@@ -145,7 +145,7 @@ jobs:
           - macos-latest
         python-version:
           - "3.12"
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-26' || matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
