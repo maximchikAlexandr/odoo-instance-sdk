@@ -39,13 +39,21 @@ odcli module test MODULE... [OPTIONS]
 odcli translations export --module MODULE... [OPTIONS]
 odcli deps verify [OPTIONS]
 odcli vscode generate [OPTIONS]
+odcli debug start [OPTIONS]
+odcli debug continue [OPTIONS] [-- COMMAND...]
+odcli debug context [OPTIONS]
+odcli debug eval EXPR [OPTIONS]
+odcli debug step [over|in|out]
+odcli debug pause
+odcli debug restart
+odcli debug stop
 odcli ps [OPTIONS]
 ```
 
 #### Scenario: Help shows full command surface
 
 - **WHEN** `odcli --help` runs
-- **THEN** shows init, canonical remove with alternate spelling rm, env, run, logs, shell, doctor, monitor, eval, exec, test, module, translations, deps, vscode, ps
+- **THEN** shows init, canonical remove with alternate spelling rm, env, run, logs, shell, doctor, monitor, eval, exec, test, module, translations, deps, vscode, debug, ps
 
 ### Requirement: CLI not a third runtime
 
@@ -158,7 +166,7 @@ This is the project-identity projection of the instance-command order: explicit 
 
 ### Requirement: Environment resolution for instance commands
 
-Instance commands (`run`, `logs`, `shell`, `eval`, `exec`, `test`, `module`, `translations`, `deps verify`, and `vscode generate`) MUST consume the shared `environment | project` resolver. Commands whose required state is available from either context MUST operate on both. A command that requires environment-owned state or lifecycle metadata MUST reject project context with an actionable error and MUST NOT fabricate an environment.
+Instance commands (`run`, `logs`, `shell`, `eval`, `exec`, `test`, `module`, `translations`, `deps verify`, `vscode generate`, and `debug`) MUST consume the shared `environment | project` resolver. Commands whose required state is available from either context MUST operate on both. A command that requires environment-owned state or lifecycle metadata MUST reject project context with an actionable error and MUST NOT fabricate an environment. `debug` requires a ready environment UUID and MUST reject project-only context before creating a session.
 
 Test target, working-directory, and addon resolution MUST begin only after runtime context is resolved and MUST NOT select a different environment or project.
 
@@ -186,6 +194,11 @@ Test target, working-directory, and addon resolution MUST begin only after runti
 
 - **WHEN** `odcli --env "feat" test sale` matches two environments
 - **THEN** it fails with the candidate list and performs no addon, Git, preflight, project fallback, or Odoo work
+
+#### Scenario: Debug rejects a project-only checkout
+
+- **WHEN** `odcli debug start` resolves only an initialized project
+- **THEN** it fails before daemon or Odoo spawn and does not invent an environment id
 
 ### Requirement: Command-specific context rules
 
@@ -313,6 +326,12 @@ Rich renderers SHALL remain adjacent to the concrete commands whose typed result
 - **WHEN** the characterization gate exercises `remove --purge`, `backup delete`, `db restore`, or `db drop` with `--dry-run` in every shared format
 - **THEN** each appears exactly once in test-owned `PUBLIC_LEAF_CASES` as `mutating-or-spawning` with required dry-run support
 - **AND** no file, database, configuration, process, route, container, volume, or catalogue mutation occurs
+
+#### Scenario: Debug leaves are bounded
+
+- **WHEN** the characterization gate exercises every `debug` verb with `--dry-run` in Rich, JSON, and TOON
+- **THEN** each verb appears once in `PUBLIC_LEAF_CASES` with a public debug SDK primitive and required dry-run support
+- **AND** `--json` on a debug verb exits `2` before any session work
 
 #### Scenario: Database drop is a canonical bounded leaf
 
@@ -600,12 +619,12 @@ Errors дают non-zero; warnings остаются в output. `doctor --fix` н
 
 ### Requirement: Automation commands
 
-`eval`, `exec`, `test`, `module`, `translations export`, `deps verify` и `vscode generate` MUST входить в CLI. Новых public resources MUST NOT добавляться. RPC fallback MUST NOT использоваться. `eval`/`exec`/`test`/`module`/`translations` MUST использовать `run_shell_script()` или существующий exclusive variant того же Odoo shell primitive.
+`eval`, `exec`, `test`, `module`, `translations export`, `deps verify` и `vscode generate` MUST входить в CLI. Those shell-automation commands MUST NOT add a new public resource. The headless debug capability MAY add one public debug resource, and that resource MUST NOT replace or wrap `eval` or `exec`. RPC fallback MUST NOT использоваться. `eval`/`exec`/`test`/`module`/`translations` MUST использовать `run_shell_script()` или существующий exclusive variant того же Odoo shell primitive.
 
 #### Scenario: Help lists automation commands
 
 - **WHEN** `odcli --help` runs
-- **THEN** shows `eval`, `exec`, `test`, `module`, `translations`, `deps`, `vscode`
+- **THEN** shows `eval`, `exec`, `test`, `module`, `translations`, `deps`, `vscode`, `debug`
 
 ### Requirement: `eval` and `exec`
 
@@ -731,7 +750,13 @@ odcli vscode generate
 odcli vscode generate --write
 ```
 
-The command SHALL accept the shared `environment | project` context. In project context it SHALL derive Python, Odoo entry point, source config, repository root, and configured database from the initialized project; in environment context it SHALL preserve existing generated-config and recorded-runtime behavior. The generated profile SHALL reuse the same resolved runtime/argv source as `odcli run`, including safe `default_run_args` from the resolved project manifest, which SHALL appear in `args` exactly once. An empty `default_run_args` list SHALL add no arguments. Validation of disallowed managed-override families SHALL be preserved. The profile SHALL NOT include automatic module update/install arguments or secrets. Default SHALL print one debugpy profile; `--write` SHALL atomically create a missing `.vscode/launch.json` and SHALL NOT rewrite existing JSONC. `--dry-run` SHALL report the intended write without creating directories or files. Rich, JSON, and TOON SHALL use the shared output contract.
+The command SHALL accept the shared `environment | project` context. In project context it SHALL derive Python, Odoo entry point, source config, repository root, and configured database from the initialized project; in environment context it SHALL preserve existing generated-config and recorded-runtime behavior. The generated profile SHALL reuse the same resolved runtime/argv source as `odcli run`, including safe `default_run_args` from the resolved project manifest, which SHALL appear in `args` exactly once. An empty `default_run_args` list SHALL add no arguments. Validation of disallowed managed-override families SHALL be preserved. The profile SHALL NOT include automatic module update/install arguments or secrets. Default SHALL print one debugpy profile. Rich, JSON, and TOON SHALL use the shared output contract.
+
+`--write` SHALL create a missing `.vscode/launch.json`. When the file exists and has no SDK-owned Odoo profile, `--write` SHALL insert one while preserving unrelated configurations, compounds, JSONC comments, and other settings. Ownership SHALL be a stable SDK identity bound to the project or environment. A display name SHALL NOT prove ownership, and an unrelated profile with the same name SHALL remain untouched.
+
+The file SHALL retain enough information about the last successfully generated profile to distinguish a resolved-runtime change from a manual edit. An unchanged managed profile SHALL be updated. A profile that already matches the resolved runtime SHALL produce no write. A manual edit SHALL be reported as a field-level conflict and SHALL NOT be overwritten. Invalid or ambiguous JSONC SHALL fail without modification. The write SHALL be atomic and SHALL recheck that the source bytes have not changed between planning and replacement.
+
+`--dry-run` SHALL report create, update, no-op, or conflict, including the exact changed fields, and SHALL use the same captured change and resolved runtime as apply. The implementation SHALL edit only the SDK-owned profile and SHALL NOT serialize the whole document as plain JSON.
 
 #### Scenario: Print profile
 
@@ -741,7 +766,27 @@ The command SHALL accept the shared `environment | project` context. In project 
 #### Scenario: Existing JSONC is preserved
 
 - **WHEN** `--write` targets an existing `.vscode/launch.json`
-- **THEN** the command refuses to overwrite it in either context
+- **THEN** comments, compounds, unrelated profiles, and a same-name profile without the SDK identity stay byte-stable except for the inserted or updated SDK-owned profile
+
+#### Scenario: Missing file is created
+
+- **WHEN** `--write` targets a project whose `.vscode/launch.json` is absent
+- **THEN** the file is created atomically with one SDK-owned profile
+
+#### Scenario: User profiles stay beside the managed profile
+
+- **WHEN** `--write` finds an existing JSONC file with comments, compounds, and profiles that lack the SDK identity
+- **THEN** those parts are unchanged and one owned profile is inserted
+
+#### Scenario: Manual edit conflicts
+
+- **WHEN** the SDK-owned profile differs from the last generated profile by a manual field edit
+- **THEN** the command reports the conflicting fields and does not modify the file
+
+#### Scenario: Current profile is a no-op
+
+- **WHEN** the SDK-owned profile already matches the resolved runtime
+- **THEN** `--write` reports a no-op and does not change the file bytes
 
 #### Scenario: Project default_run_args appear in profile
 
@@ -758,11 +803,16 @@ The command SHALL accept the shared `environment | project` context. In project 
 - **WHEN** `default_run_args` contains a managed-override family such as `--config`
 - **THEN** the command fails before profile generation with a sanitized actionable error
 
+#### Scenario: Dry-run and apply share one change
+
+- **WHEN** `odcli vscode generate --write --dry-run` reports an update
+- **THEN** no file is written, and a later apply of that same captured change writes only the reported fields
+
 ### Requirement: Instance commands share one ready path
 
 Project-capable instance commands MUST obtain the client, resolved `environment | project` context, and `OdooInstance` through one shared internal path. Command bodies MUST NOT duplicate context precedence, runtime verification, instance construction, or client construction. Environment-only commands MUST narrow the shared result explicitly and reject project context.
 
-Port preflight remains specific to `run`.
+HTTP port preflight applies to `run` and to `debug start`. Both MUST use the existing free-port check before spawn.
 
 #### Scenario: Eval and run share resolve
 
@@ -774,11 +824,16 @@ Port preflight remains specific to `run`.
 - **WHEN** an environment lifecycle operation is invoked from only the main project checkout without an environment selector
 - **THEN** it does not treat the project as a development environment
 
+#### Scenario: Debug start checks the HTTP port
+
+- **WHEN** `odcli debug start` finds the resolved HTTP port occupied
+- **THEN** it fails with the existing port conflict before Odoo spawn
+
 ### Requirement: CLI does not open the catalog
 
 CLI command bodies, printers и env-list rendering MUST NOT вызывать `get_catalog()` и MUST NOT писать `last_used_at` или environment events напрямую.
 
-`odcli run` MUST вызвать `EnvironmentResource.record_use()` после free-port preflight и MUST NOT вызывать его при `port-conflict`. Other instance commands MUST NOT record `use`.
+`odcli run` MUST вызвать `EnvironmentResource.record_use()` после free-port preflight и MUST NOT вызывать его при `port-conflict`. `odcli debug start` MUST call the same `EnvironmentResource.record_use()` after its free-port preflight succeeds and MUST NOT call it when preflight fails. Other instance commands MUST NOT record `use`.
 
 JSON envelope v1 MUST остаться: `schema_version`, `ok`, `command`, `context`, `provenance`, `dry_run`, `warnings`; success — одинаковые `result` и `data`; error — `error.code` + sanitized `error.message`. Один shared emit path.
 
@@ -799,10 +854,15 @@ Entry point MUST остаться `odoo_instance_sdk.cli:cli`. Имена ком
 - **WHEN** `odcli run` finds a free port
 - **THEN** `EnvironmentResource.record_use()` writes `last_used_at` and `use/succeeded` before `run_foreground()`
 
+#### Scenario: Successful debug start records use
+
+- **WHEN** `odcli debug start` passes the free-port preflight
+- **THEN** `EnvironmentResource.record_use()` writes `last_used_at` and `use/succeeded` before the daemon spawn
+
 #### Scenario: Help still lists full command surface
 
 - **WHEN** `odcli --help` runs
-- **THEN** shows init, env, run, logs, shell, doctor, monitor, eval, exec, test, module, translations, deps, vscode, ps
+- **THEN** shows init, env, run, logs, shell, doctor, monitor, eval, exec, test, module, translations, deps, vscode, debug, ps
 
 ### Requirement: `odcli env list`
 

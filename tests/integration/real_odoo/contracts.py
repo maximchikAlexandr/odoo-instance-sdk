@@ -18,6 +18,7 @@ _EVIDENCE_ID = re.compile(r"E2E-(?:SM|CP|FC|REC|SEC)-\d{2}\Z")
 _CLASS_MODULES: Final[dict[str, str]] = {
     "BackupResource": "odoo_instance_sdk.resources.backup",
     "DatabaseResource": "odoo_instance_sdk.resources.database",
+    "DebugResource": "odoo_instance_sdk.resources.debug",
     "EnvironmentMonitor": "odoo_instance_sdk.resources.monitor",
     "EnvironmentResource": "odoo_instance_sdk.resources.environment",
     "GitResource": "odoo_instance_sdk.resources.git",
