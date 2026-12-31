@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +31,72 @@ from tests.integration.real_odoo.contracts import (
 from tests.unit.test_cli_output_modes import PUBLIC_LEAF_CASES
 
 
+def test_odoo19_probe_tags_are_class_level_selectors() -> None:
+    fixture = Path("tests/fixtures/addons/odcli_e2e_probe/tests/test_probe.py").read_text(
+        encoding="utf-8"
+    )
+    module = ast.parse(fixture)
+    tagged_classes: dict[str, ast.ClassDef] = {}
+    tagged_names: list[str] = []
+
+    def is_tagged(decorator: ast.expr) -> bool:
+        return (
+            isinstance(decorator, ast.Call)
+            and isinstance(decorator.func, ast.Name)
+            and decorator.func.id == "tagged"
+        )
+
+    for node in ast.walk(module):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            assert not any(map(is_tagged, node.decorator_list)), (
+                "Odoo 19 tagged selectors must not decorate methods"
+            )
+    for node in module.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        for decorator in node.decorator_list:
+            if not is_tagged(decorator):
+                continue
+            assert isinstance(decorator, ast.Call)
+            values = [arg.value for arg in decorator.args if isinstance(arg, ast.Constant)]
+            custom_tags = [
+                value for value in values if isinstance(value, str) and value != "-standard"
+            ]
+            assert len(custom_tags) == 1 and values == ["-standard", custom_tags[0]]
+            tagged_names.append(custom_tags[0])
+            tagged_classes[custom_tags[0]] = node
+
+    actual = {
+        tag: (
+            cls.name,
+            tuple(
+                member.name
+                for member in cls.body
+                if isinstance(member, ast.FunctionDef) and member.name.startswith("test_")
+            ),
+        )
+        for tag, cls in tagged_classes.items()
+    }
+    expected = {
+        "odcli_e2e_pass": ("TestOdcliE2eProbePass", ("test_result_pass",)),
+        "odcli_e2e_fail": ("TestOdcliE2eProbeFail", ("test_result_fail",)),
+        "odcli_e2e_error": ("TestOdcliE2eProbeError", ("test_result_error",)),
+    }
+    assert len(tagged_names) == len(expected)
+    assert set(tagged_names) == set(expected)
+    assert actual == expected
+    assert any(
+        isinstance(node, ast.ClassDef)
+        and node.name == "TestOdcliE2eProbe"
+        and any(
+            isinstance(member, ast.FunctionDef)
+            and member.name == "test_deterministic_record_and_filestore_attachment"
+            for member in node.body
+        )
+        for node in module.body
+    )
+
+
 def test_generated_matrix_matches_canonical_inventory(tmp_path: Path) -> None:
     check_reports(tmp_path, write=True)
     path = tmp_path / "command-matrix.md"
@@ -48,6 +115,12 @@ def test_generated_matrix_matches_canonical_inventory(tmp_path: Path) -> None:
         ]
     scenarios = Path("tests/integration/real_odoo/scenario-coverage.md")
     assert actual.endswith(scenarios.read_bytes())
+    module_test = next(case for case in PUBLIC_LEAF_CASES if case.path == ("module", "test"))
+    assert module_test.e2e_evidence == ("E2E-FC-08",)
+    assert "tagged Odoo 19 pass/fail/error result counts" in module_test.e2e_rationale
+    assert "E2E-FC-08 covers alias equivalence and tagged Odoo 19" in scenarios.read_text(
+        encoding="utf-8"
+    )
 
 
 @pytest.mark.parametrize("filename", ["command-matrix.md", "output-writes.md"])
