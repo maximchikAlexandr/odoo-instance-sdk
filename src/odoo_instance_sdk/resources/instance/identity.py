@@ -89,6 +89,7 @@ if TYPE_CHECKING:
     )
     from odoo_instance_sdk.internal.proc import PrivateJsonValue, RunContext
     from odoo_instance_sdk.resources.git import GitResource
+    from odoo_instance_sdk.resources.inspector import OdooInspector
     from odoo_instance_sdk.resources.instance import OdooInstance
     from odoo_instance_sdk.resources.module import ModuleResource
     from odoo_instance_sdk.resources.postgres import PostgresCluster
@@ -99,6 +100,7 @@ class _IdentityMixin:
         config: InstanceConfig
         _client: OdooClient
         databases: DatabaseResource
+        inspector: OdooInspector
         modules: ModuleResource
         git: GitResource
         _artifact_lock_path: Path | None
@@ -114,9 +116,11 @@ class _IdentityMixin:
             _instance=instance,
         )
         from odoo_instance_sdk.resources.git import GitResource
+        from odoo_instance_sdk.resources.inspector import OdooInspector
         from odoo_instance_sdk.resources.module import ModuleResource
 
         self.modules = ModuleResource(instance)
+        self.inspector = OdooInspector(instance)
         self.git = GitResource(instance)
 
     def __repr__(self) -> str:
@@ -363,14 +367,10 @@ class _IdentityMixin:
             start_new_session=True,
             inherit_stdio=True,
         )
-        from odoo_instance_sdk.internal.proc import PreparedStep as _PreparedStep
-
         dependency_steps, dependency_temporary_path = self._dependency_manifest()
-        from odoo_instance_sdk.internal.dbprep.bootstrap import (
-            project_bootstrap_tmp_plan,
-        )
+        from odoo_instance_sdk.internal.dbprep import bootstrap
 
-        bootstrap_plan = project_bootstrap_tmp_plan(cast("OdooInstance", self))
+        bootstrap_plan = bootstrap.project_bootstrap_tmp_plan(cast("OdooInstance", self))
         prepared_steps: tuple[PreparedStep | PreparedAction, ...] = (
             *dependency_steps,
             *(bootstrap_plan.execution_steps if bootstrap_plan is not None else ()),
@@ -381,14 +381,14 @@ class _IdentityMixin:
         ) and resolved_cwd is not None:
             target = str(resolved_cwd)
             prepared_steps += (
-                _PreparedStep(
+                PreparedStep(
                     step_id="instance.foreground.git.branch",
                     argv=("git", "-C", target, "rev-parse", "--abbrev-ref", "HEAD"),
                     cwd=target,
                     timeout=10.0,
                     read_only=True,
                 ),
-                _PreparedStep(
+                PreparedStep(
                     step_id="instance.foreground.git.commit",
                     argv=("git", "-C", target, "rev-parse", "HEAD"),
                     cwd=target,
@@ -419,9 +419,9 @@ class _IdentityMixin:
                 dependency_steps=dependency_steps,
                 temporary_path=dependency_temporary_path,
             )
-            from odoo_instance_sdk.internal.dbprep.bootstrap import ensure_project_bootstrap_tmp
-
-            ensure_project_bootstrap_tmp(cast("OdooInstance", self), context, plan=bootstrap_plan)
+            bootstrap.ensure_project_bootstrap_tmp(
+                cast("OdooInstance", self), context, plan=bootstrap_plan
+            )
             for dependency_step in dependency_steps:
                 if context.planned(dependency_step.step_id) and not context.consumed(
                     dependency_step.step_id
