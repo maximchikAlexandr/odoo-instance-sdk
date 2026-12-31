@@ -202,6 +202,7 @@ def test_cli_tree_help_and_root_selectors_are_stable() -> None:
         "debug",
         "postgres",
         "psql",
+        "mail",
         "monitor",
         "resource",
         "ps",

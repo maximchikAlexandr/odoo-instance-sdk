@@ -20,6 +20,7 @@ from odoo_instance_sdk.models.git import *  # noqa: F403
 from odoo_instance_sdk.models.inspection import *  # noqa: F403
 from odoo_instance_sdk.models.logs import *  # noqa: F403
 from odoo_instance_sdk.models.module import *  # noqa: F403
+from odoo_instance_sdk.models.mail import *  # noqa: F403
 from odoo_instance_sdk.models.monitor import *  # noqa: F403
 from odoo_instance_sdk.models.postgres import *  # noqa: F403
 from odoo_instance_sdk.models.process_inventory import *  # noqa: F403

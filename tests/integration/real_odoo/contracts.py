@@ -38,6 +38,7 @@ _FUNCTION_MODULES: Final[tuple[str, ...]] = (
     "odoo_instance_sdk.internal.self_update",
     "odoo_instance_sdk.project_init",
     "odoo_instance_sdk.resources.deps",
+    "odoo_instance_sdk.resources.mail",
     "odoo_instance_sdk.resources.monitor",
     "odoo_instance_sdk.resources.publication",
     "odoo_instance_sdk.resources.testing",
