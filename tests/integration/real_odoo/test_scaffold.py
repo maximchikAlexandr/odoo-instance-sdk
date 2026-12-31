@@ -15,7 +15,11 @@ from odoo_instance_sdk.config import OdooClientConfig
 from odoo_instance_sdk.project import ProjectConfig
 from scripts.real_odoo_pins import E2E_PINS
 
-from .conftest import E2ERuntime, odoo_runtime_python
+from .conftest import (
+    E2ERuntime,
+    PinnedOdooBootstrap,
+    verify_odoo_runtime_python,
+)
 
 pytestmark = [
     pytest.mark.real_odoo,
@@ -50,6 +54,7 @@ def test_native_odoo19_scaffold_renders_custom_template(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     source_server: E2ERuntime,
+    pinned_odoo_bootstrap: PinnedOdooBootstrap,
 ) -> None:
     source = os.environ.get("ODCLI_E2E_ODOO_SOURCE_REPO") or os.environ.get(
         "ODCLI_E2E_ODOO_SOURCE_CACHE"
@@ -58,7 +63,7 @@ def test_native_odoo19_scaffold_renders_custom_template(
         pytest.fail("required real-Odoo prerequisite is missing: ODCLI_E2E_ODOO_SOURCE_REPO")
     repository = Path(source).expanduser().resolve()
     source_root, odoo_bin = _pinned_checkout(repository, tmp_path / "odoo")
-    python = odoo_runtime_python(source_server, source_root, odoo_bin)
+    python = verify_odoo_runtime_python(pinned_odoo_bootstrap, source_root, odoo_bin)
     wrapper = tmp_path / "odoo-bin"
     wrapper.write_text(
         "#!/bin/sh\nexec "
