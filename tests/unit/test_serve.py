@@ -213,6 +213,89 @@ def test_monitor_child_external_mode_registers_panel_and_disables_uvicorn_proxy_
     assert captured["forwarded_allow_ips"] == ""
 
 
+@pytest.mark.dashboard
+def test_monitor_child_uses_real_app_factory_for_external_host_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from odoo_instance_sdk.internal import monitor_program, publication_routes
+
+    settings = types.SimpleNamespace(
+        panel_host_label="panel",
+        domain_suffix="example.test",
+        trusted_proxy_addresses=("10.0.0.2",),
+    )
+    routes = (
+        types.SimpleNamespace(owner_kind="environment", external_url="https://owned.example.test"),
+        types.SimpleNamespace(
+            owner_kind="panel", external_url="https://ignored-panel.example.test"
+        ),
+    )
+    monkeypatch.setattr(publication_routes, "read_owned_routes", lambda: routes)
+    monkeypatch.setattr(
+        "odoo_instance_sdk.resources.publication.PublicationSettings.load",
+        classmethod(lambda cls, path=None: settings),
+    )
+    monkeypatch.setattr(
+        monitor_program,
+        "monitor_route_command",
+        lambda *_args, **_kwargs: types.SimpleNamespace(run=lambda: "registered"),
+    )
+    captured: dict[str, Any] = {}
+
+    def run(app: Any, **kwargs: Any) -> None:
+        captured.update(kwargs)
+        with TestClient(app, client=("10.0.0.2", 1234)) as client:
+            headers = {
+                "x-forwarded-proto": "https",
+                "x-forwarded-host": "owned.example.test",
+            }
+            captured["owned"] = client.get(
+                "/healthz", headers={**headers, "host": "owned.example.test"}
+            ).status_code
+            captured["panel"] = client.get(
+                "/healthz",
+                headers={
+                    "x-forwarded-proto": "https",
+                    "x-forwarded-host": "ignored-panel.example.test",
+                    "host": "ignored-panel.example.test",
+                },
+            ).status_code
+            captured["unknown"] = client.get(
+                "/healthz",
+                headers={
+                    "x-forwarded-proto": "https",
+                    "x-forwarded-host": "unknown.example.test",
+                    "host": "unknown.example.test",
+                },
+            ).status_code
+        with TestClient(app, client=("127.0.0.1", 1234)) as direct_client:
+            captured["direct"] = direct_client.get(
+                "/healthz",
+                headers={
+                    "x-forwarded-proto": "https",
+                    "x-forwarded-host": "owned.example.test",
+                    "host": "owned.example.test",
+                },
+            ).status_code
+
+    fake_uvicorn = types.ModuleType("uvicorn")
+    setattr(fake_uvicorn, "run", run)
+    monkeypatch.setattr(monitor_program, "uvicorn", fake_uvicorn)
+    monitor_program.serve(
+        host="127.0.0.1", port=8123, headless=True, settings=Path("/canonical/publication.toml")
+    )
+
+    assert captured["owned"] == 200
+    assert captured["panel"] == 400
+    assert captured["unknown"] == 400
+    assert captured["direct"] == 400
+    assert captured["proxy_headers"] is False
+    assert captured["forwarded_allow_ips"] == ""
+
+
 def test_run_server_rejects_non_loopback_external_bind() -> None:
     from odoo_instance_sdk.http.app import ExternalProxyConfig
 

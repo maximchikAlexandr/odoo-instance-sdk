@@ -154,6 +154,10 @@ def test_platforms_and_phase_budgets_are_normalized(monkeypatch: pytest.MonkeyPa
     assert validate_platform("LINUX/AMD64") == "linux/amd64"
     assert budget_for("smoke", "cold").setup_seconds == 360
     assert budget_for("full", "warm").setup_seconds == 420
+    assert budget_for("full", "cold").test_seconds == 1800
+    assert budget_for("full", "warm").test_seconds == 1800
+    assert budget_for("full", "cold").job_seconds == 2400
+    assert budget_for("full", "warm").job_seconds == 2400
     assert classify_cache(source_hit=True, uv_hit=True) == "warm"
     assert classify_cache(source_hit=True, uv_hit=False) == "cold"
     with pytest.raises(PrerequisiteError, match="unsupported platform"):
@@ -169,6 +173,14 @@ def test_platforms_and_phase_budgets_are_normalized(monkeypatch: pytest.MonkeyPa
     }
     with pytest.raises(TypeError):
         PHASE_BUDGETS[("smoke", "cold")] = budget_for("smoke", "cold")  # type: ignore[index]
+
+
+def test_full_workflow_keeps_scenario_and_job_timeouts_with_cleanup() -> None:
+    workflow = Path(".github/workflows/real-odoo-tier.yml").read_text(encoding="utf-8")
+    assert "timeout-minutes: ${{ inputs.mode == 'full' && 40 || 25 }}" in workflow
+    assert "-o timeout=600" in workflow
+    assert "Package bounded E2E evidence" in workflow
+    assert "if: always()" in workflow
 
 
 def test_missing_prerequisites_report_machine_readable_failure() -> None:

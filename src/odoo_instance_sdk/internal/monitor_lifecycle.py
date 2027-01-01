@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import socket
 import sys
 import time
 import urllib.error
@@ -17,6 +18,7 @@ from typing import TypeVar
 from odoo_instance_sdk.exceptions import InstanceConfigurationError
 from odoo_instance_sdk.execution import Command, ExecutionPlan
 from odoo_instance_sdk.http.app import _is_loopback_host, _is_port_free, _select_port
+from odoo_instance_sdk.internal.paths import get_publication_config_path
 from odoo_instance_sdk.internal.proc import (
     PreparedAction,
     PreparedStep,
@@ -103,6 +105,8 @@ def serve_monitor_command(
     _require_dashboard_extra()
     if not _is_loopback_host(host):
         raise SystemExit("monitor command only supports loopback hosts; refusing network bind")
+    if external and settings is None:
+        settings = get_publication_config_path()
     chosen_host, chosen_port = _resolve_endpoint(host, port)
     argv = monitor_argv(
         host=chosen_host,
@@ -264,7 +268,7 @@ def _start(
         if context.planned(_PORT_STEP) and not context.consumed(_PORT_STEP):
             context.skip(_PORT_STEP)
         context.action(_READY_STEP)
-        _wait_ready(host, port)
+        _wait_ready(host, port, settings=settings if external else None)
         context.complete_action(_READY_STEP)
         context.action(_STATE_STEP)
         _save_state(host, port, headless, settings)
@@ -377,18 +381,45 @@ def _require_dashboard_extra() -> None:
         )
 
 
-def _wait_ready(host: str, port: int) -> None:
+def _wait_ready(host: str, port: int, *, settings: Path | None = None) -> None:
     url_host = f"[{host}]" if ":" in host else host
-    url = f"http://{url_host}:{port}/healthz"
+    publication = PublicationSettings.load(settings) if settings is not None else None
+    url = (
+        f"https://{publication.panel_host_label}.{publication.domain_suffix}/healthz"
+        if publication is not None
+        else f"http://{url_host}:{port}/healthz"
+    )
     deadline = time.monotonic() + 30.0
-    last = "monitor did not become ready"
+    last = (
+        "external monitor panel route did not become ready"
+        if publication
+        else "monitor did not become ready"
+    )
     while time.monotonic() < deadline:
+        if publication is not None:
+            try:
+                with socket.create_connection((host, port), timeout=0.5):
+                    pass
+            except OSError:
+                time.sleep(0.1)
+                continue
         try:
             with urllib.request.urlopen(url, timeout=0.5) as response:
-                if response.status == 200:
+                if publication is None and response.status == 200:
                     return
+                if publication is not None:
+                    last = "external monitor panel route did not require authentication"
+        except urllib.error.HTTPError as exc:
+            if (
+                publication is not None
+                and exc.code == 401
+                and exc.headers is not None
+                and exc.headers.get("WWW-Authenticate")
+            ):
+                return
+            last = "external monitor panel route did not become ready" if publication else str(exc)
         except (OSError, urllib.error.URLError) as exc:
-            last = str(exc)
+            last = "external monitor panel route did not become ready" if publication else str(exc)
         time.sleep(0.1)
     raise InstanceConfigurationError(last)
 

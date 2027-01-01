@@ -347,14 +347,14 @@ def test_full_failure_evidence_accepts_audited_unconsumed_cache_before_scenario(
 
 
 @pytest.mark.parametrize("cache_class", ["cold", "warm"])
-def test_full_evidence_accepts_twenty_minute_test_phase(
+def test_full_evidence_accepts_thirty_minute_test_phase(
     tmp_path: Path, cache_class: Literal["cold", "warm"]
 ) -> None:
     _evidence_contract(tmp_path)
     canary = tmp_path / "canary"
     canary.write_text("canary-value-1234\n")
     ledger = json.loads((tmp_path / "timing.json").read_text())
-    ledger["phases"]["test"]["duration_seconds"] = 1200
+    ledger["phases"]["test"]["duration_seconds"] = 1800
     (tmp_path / "timing.json").write_text(json.dumps(ledger))
     result = evidence.package_evidence(
         tmp_path,
@@ -372,9 +372,9 @@ def test_full_evidence_accepts_twenty_minute_test_phase(
 @pytest.mark.parametrize(
     ("phase", "seconds", "detail"),
     [
-        ("test", 1201, "test_seconds=1201 exceeds limit=1200"),
+        ("test", 1801, "test_seconds=1801 exceeds limit=1800"),
         ("setup", 901, "setup_seconds=901 exceeds limit=900"),
-        ("cleanup", 1500, "job_seconds=1503 exceeds limit=1500"),
+        ("cleanup", 2400, "job_seconds=2403 exceeds limit=2400"),
     ],
 )
 def test_full_evidence_persists_exceeded_budget_details(
@@ -415,7 +415,7 @@ def test_over_budget_failure_upload_preserves_scanned_junit_and_audit(tmp_path: 
     registry = tmp_path / "secret-registry.json"
     write_secret_registry(registry, ("private-runtime-secret",))
     timing_value = json.loads((tmp_path / "timing.json").read_text(encoding="utf-8"))
-    timing_value["phases"]["test"]["duration_seconds"] = 1201
+    timing_value["phases"]["test"]["duration_seconds"] = 1801
     (tmp_path / "timing.json").write_text(json.dumps(timing_value), encoding="utf-8")
     archive_path = tmp_path / "full-evidence.tar.gz"
 
@@ -448,7 +448,7 @@ def test_over_budget_failure_upload_preserves_scanned_junit_and_audit(tmp_path: 
     assert archive_path.is_file()
     error = json.loads((tmp_path / "packaging-error.json").read_text(encoding="utf-8"))
     assert error["ok"] is False
-    assert "test_seconds=1201 exceeds limit=1200" in error["error"]
+    assert "test_seconds=1801 exceeds limit=1800" in error["error"]
     assert "private-runtime-secret" not in json.dumps(error)
     fallback = (tmp_path / "packaging-failure-junit.xml").read_text(encoding="utf-8")
     assert 'tests="0" failures="1"' in fallback

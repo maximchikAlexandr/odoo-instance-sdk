@@ -146,9 +146,18 @@ def test_monitor_external_forwards_settings_to_the_public_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, Any] = {}
+    from odoo_instance_sdk.internal import monitor_lifecycle
+
+    canonical_settings = Path("/owner/config/publication.toml")
+    monkeypatch.setattr(
+        monitor_lifecycle, "_resolve_endpoint", lambda _host, _port: ("127.0.0.1", 8123)
+    )
+    monkeypatch.setattr(
+        monitor_lifecycle, "monitor_argv", lambda **kwargs: captured.update(argv=kwargs) or ()
+    )
 
     def fake_run_server(**kwargs: Any) -> None:
-        captured.update(kwargs)
+        monitor_lifecycle.serve_monitor_command(**kwargs)
 
     monkeypatch.setattr(
         "odoo_instance_sdk.commands.cli_parts.monitor.serve_monitor", fake_run_server
@@ -159,17 +168,127 @@ def test_monitor_external_forwards_settings_to_the_public_start(
             "monitor",
             "--external",
             "--settings",
-            "/tmp/publication.toml",
+            str(canonical_settings),
             "--headless",
             "--no-open",
         ],
     )
 
     assert result.exit_code == 0, result.output
-    assert captured["external"] is True
-    assert captured["settings"] == Path("/tmp/publication.toml")
-    assert captured["headless"] is True
-    assert captured["no_open"] is True
+    assert captured["argv"]["settings"] == canonical_settings
+    assert captured["argv"]["headless"] is True
+
+
+@pytest.mark.unit
+def test_monitor_external_default_forwards_canonical_settings_to_the_public_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+    from odoo_instance_sdk.internal import monitor_lifecycle
+
+    canonical_settings = Path("/owner/config/publication.toml")
+    monkeypatch.setattr(
+        monitor_lifecycle, "get_publication_config_path", lambda: canonical_settings
+    )
+    monkeypatch.setattr(
+        monitor_lifecycle, "_resolve_endpoint", lambda _host, _port: ("127.0.0.1", 8123)
+    )
+    monkeypatch.setattr(
+        monitor_lifecycle, "monitor_argv", lambda **kwargs: captured.update(argv=kwargs) or ()
+    )
+
+    def fake_run_server(**kwargs: Any) -> None:
+        monitor_lifecycle.serve_monitor_command(**kwargs)
+
+    monkeypatch.setattr(
+        "odoo_instance_sdk.commands.cli_parts.monitor.serve_monitor", fake_run_server
+    )
+    result = CliRunner().invoke(cli, ["monitor", "start", "--external", "--headless", "--no-open"])
+
+    assert result.exit_code == 0, result.output
+    assert captured["argv"]["settings"] == canonical_settings
+
+
+@pytest.mark.unit
+def test_external_monitor_readiness_uses_tls_panel_auth_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import nullcontext
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    from odoo_instance_sdk.internal import monitor_lifecycle
+
+    settings = Path("/owner/config/publication.toml")
+    publication = type(
+        "Settings",
+        (),
+        {
+            "panel_host_label": "panel",
+            "domain_suffix": "example.test",
+        },
+    )()
+    monkeypatch.setattr(
+        "odoo_instance_sdk.resources.publication.PublicationSettings.load",
+        classmethod(lambda cls, path=None: publication),
+    )
+    monkeypatch.setattr(
+        "odoo_instance_sdk.internal.monitor_lifecycle.socket.create_connection",
+        lambda *_args, **_kwargs: nullcontext(),
+    )
+    requested: list[str] = []
+
+    def protected_panel(url: str, *, timeout: float) -> object:
+        requested.append(url)
+        headers = Message()
+        headers["WWW-Authenticate"] = 'Basic realm="panel"'
+        raise HTTPError(url, 401, "authentication required", headers, None)
+
+    monkeypatch.setattr(
+        "odoo_instance_sdk.internal.monitor_lifecycle.urllib.request.urlopen", protected_panel
+    )
+    monitor_lifecycle._wait_ready("127.0.0.1", 8123, settings=settings)
+
+    assert requested == ["https://panel.example.test/healthz"]
+
+
+@pytest.mark.unit
+def test_external_monitor_readiness_rejects_an_unauthenticated_panel_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import nullcontext
+
+    from odoo_instance_sdk.exceptions import InstanceConfigurationError
+    from odoo_instance_sdk.internal import monitor_lifecycle
+
+    settings = Path("/owner/config/publication.toml")
+    publication = type(
+        "Settings",
+        (),
+        {"panel_host_label": "panel", "domain_suffix": "example.test"},
+    )()
+    monkeypatch.setattr(
+        "odoo_instance_sdk.resources.publication.PublicationSettings.load",
+        classmethod(lambda cls, path=None: publication),
+    )
+    monkeypatch.setattr(
+        "odoo_instance_sdk.internal.monitor_lifecycle.socket.create_connection",
+        lambda *_args, **_kwargs: nullcontext(),
+    )
+    clock = iter((0.0, 0.0, 31.0))
+    monkeypatch.setattr(
+        "odoo_instance_sdk.internal.monitor_lifecycle.time.monotonic", lambda: next(clock)
+    )
+    monkeypatch.setattr(
+        "odoo_instance_sdk.internal.monitor_lifecycle.time.sleep", lambda _delay: None
+    )
+    monkeypatch.setattr(
+        "odoo_instance_sdk.internal.monitor_lifecycle.urllib.request.urlopen",
+        lambda *_args, **_kwargs: nullcontext(type("Response", (), {"status": 200})()),
+    )
+
+    with pytest.raises(InstanceConfigurationError, match="did not require authentication"):
+        monitor_lifecycle._wait_ready("127.0.0.1", 8123, settings=settings)
 
 
 @pytest.mark.unit
