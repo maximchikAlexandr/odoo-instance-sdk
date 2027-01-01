@@ -1,3 +1,3 @@
 """Current SQLite catalogue schema revision."""
 
-CATALOG_REVISION = "0016"
+CATALOG_REVISION = "0017"
