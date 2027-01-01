@@ -149,6 +149,7 @@ def test_monitor_external_forwards_settings_to_the_public_start(
     from odoo_instance_sdk.internal import monitor_lifecycle
 
     canonical_settings = Path("/owner/config/publication.toml")
+    monkeypatch.setattr(monitor_lifecycle, "_require_dashboard_extra", lambda: None)
     monkeypatch.setattr(
         monitor_lifecycle, "_resolve_endpoint", lambda _host, _port: ("127.0.0.1", 8123)
     )
@@ -187,6 +188,7 @@ def test_monitor_external_default_forwards_canonical_settings_to_the_public_star
     from odoo_instance_sdk.internal import monitor_lifecycle
 
     canonical_settings = Path("/owner/config/publication.toml")
+    monkeypatch.setattr(monitor_lifecycle, "_require_dashboard_extra", lambda: None)
     monkeypatch.setattr(
         monitor_lifecycle, "get_publication_config_path", lambda: canonical_settings
     )
