@@ -79,13 +79,14 @@ def test_full_python_resolution_audit_rejects_lock_or_report_drift(
         for item in json.loads(audit.read_text(encoding="utf-8"))["exceptions"]
         for advisory in item["advisories"]
     }
+    original_lock_content = lock.read_bytes()
     monkeypatch.setattr(bootstrap, "_run_pinned_python_audit", lambda _lock: expected)
     assert bootstrap.python_resolution_audit_is_valid()
     lock.write_bytes(lock.read_bytes() + b"\n")
     diagnostics: list[str] = []
     assert bootstrap.python_resolution_audit_is_valid(diagnostics=diagnostics) is False
     assert diagnostics == ["audit_lock_hash_mismatch"]
-    lock.write_bytes(bootstrap.PYTHON_RESOLUTION_LOCK.read_bytes())
+    lock.write_bytes(original_lock_content)
     audit.write_bytes(audit.read_bytes() + b"\n")
     diagnostics.clear()
     assert bootstrap.python_resolution_audit_is_valid(diagnostics=diagnostics) is False
@@ -95,14 +96,10 @@ def test_full_python_resolution_audit_rejects_lock_or_report_drift(
 def test_python_resolution_audit_rejects_scanner_metadata_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lock = tmp_path / "odoo.lock"
-    audit = tmp_path / "odoo.audit.json"
-    lock.write_bytes(bootstrap.PYTHON_RESOLUTION_LOCK.read_bytes())
-    value = json.loads(bootstrap.PYTHON_RESOLUTION_AUDIT.read_text(encoding="utf-8"))
+    _, audit = _install_synthetic_audit(tmp_path, monkeypatch)
+    value = json.loads(audit.read_text(encoding="utf-8"))
     value["scanner"] = "pip-audit==2.10.1"
     audit.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
-    monkeypatch.setattr(bootstrap, "PYTHON_RESOLUTION_LOCK", lock)
-    monkeypatch.setattr(bootstrap, "PYTHON_RESOLUTION_AUDIT", audit)
     monkeypatch.setattr(
         bootstrap,
         "E2E_PINS",
@@ -112,7 +109,9 @@ def test_python_resolution_audit_rejects_scanner_metadata_drift(
         ),
     )
 
-    assert bootstrap.python_resolution_audit_is_valid() is False
+    diagnostics: list[str] = []
+    assert bootstrap.python_resolution_audit_is_valid(diagnostics=diagnostics) is False
+    assert diagnostics == ["audit_scanner_pin_mismatch"]
 
 
 def test_pinned_scanner_normalizes_package_names_and_uses_exact_distribution_pin(
@@ -347,12 +346,28 @@ def test_python_resolution_audit_expiry_is_calendar_independent(
     assert diagnostics == ["audit_allowlist_expired"]
 
 
-def test_python_resolution_audit_rejects_missing_scanner_finding() -> None:
+def test_python_resolution_audit_rejects_missing_scanner_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """E2E-SEC-05: a missing live scanner tuple stops provisioning."""
     "E2E-SEC-05"
-    findings = _fixture_audit_findings()
-    findings.pop()
-    assert bootstrap.python_resolution_audit_is_valid(scanner_result=findings) is False
+    _install_synthetic_audit(tmp_path, monkeypatch)
+    expected_findings = _fixture_audit_findings()
+    missing_finding = sorted(expected_findings)[0]
+    scanned_findings = expected_findings - {missing_finding}
+    diagnostics: list[str] = []
+    assert (
+        bootstrap.python_resolution_audit_is_valid(
+            scanner_result=scanned_findings, diagnostics=diagnostics
+        )
+        is False
+    )
+    assert diagnostics == [
+        (
+            "scanner_advisory_mismatch:unexpected_count=0;unexpected_sample=[];"
+            f"missing_count=1;missing_sample={[missing_finding]}"
+        )
+    ]
 
 
 def test_bootstrap_emits_fail_closed_machine_manifest(
