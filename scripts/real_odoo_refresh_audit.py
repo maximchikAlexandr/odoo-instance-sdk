@@ -308,6 +308,10 @@ def updated_manifest(
     seed_versions = _validate_seed(current, seed_lock_bytes)
     actual, lock_versions = _complete_scan(scanner_payload, lock_bytes, scanner_exit_code)
     override_pins = _read_pins(overrides_bytes, source="reviewed overrides")
+    if "pypdf" in override_pins and "pypdf2" in lock_versions:
+        raise AuditRefreshError(
+            "active pypdf substitution requires PyPDF2 to be absent from the generated lock"
+        )
     if any(lock_versions.get(package) != version for package, version in override_pins.items()):
         raise AuditRefreshError("generated lock does not contain every reviewed override")
     expected, entries = _manifest_findings(current.get("exceptions"))

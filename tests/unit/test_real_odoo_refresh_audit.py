@@ -130,6 +130,29 @@ def test_refresh_retires_only_fixed_entries_after_complete_clean_scan() -> None:
     assert manifest["lock_sha256"] == hashlib.sha256(lock).hexdigest()
 
 
+def test_refresh_rejects_py_pdf2_after_its_seed_exception_was_retired() -> None:
+    lock, overrides = _candidate()
+    lock += b"\nPyPDF2==2.12.1\n"
+    current = _current()
+    current["exceptions"] = []
+    reviewed_overrides = copy.deepcopy(current["reviewed_overrides"])
+    reviewed_overrides.update({"cryptography": "50.0.0", "requests": "2.33.0", "pypdf": "6.5.0"})
+    current["reviewed_overrides"] = reviewed_overrides
+    current["lock_sha256"] = hashlib.sha256(lock).hexdigest()
+
+    with pytest.raises(
+        AuditRefreshError, match="active pypdf substitution requires PyPDF2 to be absent"
+    ):
+        updated_manifest(
+            current,
+            lock,
+            _payload(lock, set()),
+            scanner_exit_code=0,
+            overrides_bytes=overrides,
+            seed_lock_bytes=lock,
+        )
+
+
 def test_refresh_preserves_retained_exception_metadata_exactly() -> None:
     lock = LOCK_PATH.read_bytes()
     overrides = OVERRIDES_PATH.read_bytes()
