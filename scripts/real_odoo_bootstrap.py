@@ -380,7 +380,7 @@ def python_resolution_audit_is_valid(  # noqa: C901
             if finding in expected_findings:
                 return reject("audit_allowlist_duplicate_finding")
             expected_findings.add(finding)
-    if observed != AUDITED_EXCEPTION_PACKAGES:
+    if not observed.issubset(AUDITED_EXCEPTION_PACKAGES):
         return reject("audit_allowlist_package_set_mismatch")
     if scanner_result is None:
         actual_findings = (

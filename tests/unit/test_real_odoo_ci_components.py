@@ -579,3 +579,30 @@ def test_e2e_workflows_pin_actions_and_gate_evidence_uploads() -> None:
         assert "junit.xml" in failure and "packaging-error.json" in failure
         assert "bootstrap.json" not in failure
         assert all("retention-days: 7" in upload for upload in uploads)
+
+
+def test_refresh_dispatch_compiles_scans_and_gates_before_candidate_upload() -> None:
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/real-odoo-full.yml").read_text(encoding="utf-8")
+    refresh = workflow.split("  refresh-real-odoo-dependencies:", 1)[1]
+
+    input_check = refresh.index("Verify immutable Odoo source, original inputs, and toolchain")
+    derive = refresh.index("Derive the target requirements and preserve the A1 input contract")
+    compile_lock = refresh.index("Compile the staged lock and keep the SDK lock check separate")
+    scan = refresh.index("Scan the exact staged lock")
+    gate = refresh.index("Validate staged candidate before publication")
+    upload = refresh.index("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02")
+    assert input_check < derive < compile_lock < scan < gate < upload
+    assert "real_odoo_bootstrap.py" not in refresh
+    assert "pdf_requirement_mode=unchanged-A1-input" in refresh
+    assert "--prepare-only" in refresh
+    assert "--scanner-exit-code" in refresh
+    assert "phase=compile;state=success" in refresh
+    assert "phase=scan;state=completed;exit_code=$audit_exit" in refresh
+    assert 'test "$scanned_lock_sha"' in refresh
+    assert "steps.compile-lock.outputs.lock_sha256" in refresh
+    assert "if: always() && steps.candidate-gate.outcome == 'success'" in refresh
+    assert "path: ${{ runner.temp }}/real-odoo-dependency-refresh/publish" in refresh
+    assert (
+        "if: always()\n        with:\n          name: real-odoo-dependency-refresh" not in refresh
+    )
