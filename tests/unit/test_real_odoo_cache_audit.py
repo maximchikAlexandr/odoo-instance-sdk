@@ -4,12 +4,51 @@ import hashlib
 import json
 import subprocess
 from dataclasses import replace
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 
 import pytest
 
 from scripts import real_odoo_bootstrap as bootstrap
 from scripts.real_odoo_pins import E2E_PINS
+
+_AUDIT_TODAY = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+class _FrozenDateTime(datetime):
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:
+        if tz is None:
+            return _AUDIT_TODAY.replace(tzinfo=None)
+        return _AUDIT_TODAY.astimezone(tz)
+
+
+def _install_synthetic_audit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    expires: str = "2027-01-01",
+) -> tuple[Path, Path]:
+    lock = tmp_path / "odoo.lock"
+    audit = tmp_path / "odoo.audit.json"
+    lock.write_bytes(bootstrap.PYTHON_RESOLUTION_LOCK.read_bytes())
+    value = json.loads(bootstrap.PYTHON_RESOLUTION_AUDIT.read_text(encoding="utf-8"))
+    for exception in value["exceptions"]:
+        exception["expires"] = expires
+    audit_content = (json.dumps(value, sort_keys=True) + "\n").encode("utf-8")
+    audit.write_bytes(audit_content)
+    monkeypatch.setattr(bootstrap, "PYTHON_RESOLUTION_LOCK", lock)
+    monkeypatch.setattr(bootstrap, "PYTHON_RESOLUTION_AUDIT", audit)
+    monkeypatch.setattr(bootstrap, "datetime", _FrozenDateTime)
+    monkeypatch.setattr(
+        bootstrap,
+        "E2E_PINS",
+        replace(
+            E2E_PINS,
+            odoo_python_audit_sha256=hashlib.sha256(audit_content).hexdigest(),
+        ),
+    )
+    return lock, audit
 
 
 def test_cache_keys_include_all_immutable_inputs() -> None:
@@ -34,12 +73,7 @@ def test_full_python_resolution_audit_rejects_lock_or_report_drift(
 ) -> None:
     """E2E-SEC-06: pinned audit metadata and expiry remain fail-closed."""
     "E2E-SEC-06"
-    lock = tmp_path / "odoo.lock"
-    audit = tmp_path / "odoo.audit.json"
-    lock.write_bytes(bootstrap.PYTHON_RESOLUTION_LOCK.read_bytes())
-    audit.write_bytes(bootstrap.PYTHON_RESOLUTION_AUDIT.read_bytes())
-    monkeypatch.setattr(bootstrap, "PYTHON_RESOLUTION_LOCK", lock)
-    monkeypatch.setattr(bootstrap, "PYTHON_RESOLUTION_AUDIT", audit)
+    lock, audit = _install_synthetic_audit(tmp_path, monkeypatch)
     expected = {
         (item["package"], item["version"], advisory)
         for item in json.loads(audit.read_text(encoding="utf-8"))["exceptions"]
@@ -210,8 +244,9 @@ def test_pinned_scanner_rejects_legacy_or_malformed_envelope(
 
 
 def test_resolution_audit_rejects_skipped_dependency(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _install_synthetic_audit(tmp_path, monkeypatch)
     dependencies: dict[tuple[str, str], list[dict[str, object]]] = {}
     for package, version, advisory in _fixture_audit_findings():
         dependencies.setdefault((package, version), []).append({"id": advisory, "fix_versions": []})
@@ -236,8 +271,9 @@ def test_resolution_audit_rejects_skipped_dependency(
 
 
 def test_resolution_audit_accepts_repeated_live_findings(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _install_synthetic_audit(tmp_path, monkeypatch)
     dependencies: dict[tuple[str, str], list[dict[str, object]]] = {}
     for package, version, advisory in _fixture_audit_findings():
         dependencies.setdefault((package, version), []).append({"id": advisory, "fix_versions": []})
@@ -272,9 +308,12 @@ def _fixture_audit_findings() -> set[tuple[str, str, str]]:
     }
 
 
-def test_python_resolution_audit_rejects_unknown_scanner_finding() -> None:
+def test_python_resolution_audit_rejects_unknown_scanner_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """E2E-SEC-04: an unknown live scanner tuple stops provisioning."""
     "E2E-SEC-04"
+    _install_synthetic_audit(tmp_path, monkeypatch)
     findings = _fixture_audit_findings()
     finding = ("unexpected", "1.0", "CVE-unknown")
     findings.add(finding)
@@ -289,6 +328,23 @@ def test_python_resolution_audit_rejects_unknown_scanner_finding() -> None:
             f"unexpected_sample={[finding]};missing_count=0;missing_sample=[]"
         )
     ]
+
+
+def test_python_resolution_audit_expiry_is_calendar_independent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_synthetic_audit(tmp_path, monkeypatch, expires="2027-01-01")
+    assert bootstrap.python_resolution_audit_is_valid(scanner_result=_fixture_audit_findings())
+
+    _install_synthetic_audit(tmp_path, monkeypatch, expires="2026-12-31")
+    diagnostics: list[str] = []
+    assert (
+        bootstrap.python_resolution_audit_is_valid(
+            scanner_result=_fixture_audit_findings(), diagnostics=diagnostics
+        )
+        is False
+    )
+    assert diagnostics == ["audit_allowlist_expired"]
 
 
 def test_python_resolution_audit_rejects_missing_scanner_finding() -> None:
